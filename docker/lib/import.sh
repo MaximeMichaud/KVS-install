@@ -605,7 +605,7 @@ import_destination_ready() {
         echo "ERROR: $destination exists and is not a directory" >&2
         return 1
     fi
-    if [ -d "$destination" ] && find "$destination" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+    if [ -d "$destination" ] && find "$destination" -mindepth 1 -maxdepth 1 -print -quit | grep . >/dev/null; then
         if [ -f "$marker" ] && [ "$(cat "$marker")" = "$source" ]; then
             return 0
         fi
@@ -672,7 +672,7 @@ import_external_search_host() {
     local url
 
     [ -f "$file" ] || return 1
-    tr -d '\000' < "$file" | grep -q 's:22:"enable_external_search";i:1;' || return 1
+    tr -d '\000' < "$file" | grep 's:22:"enable_external_search";i:1;' >/dev/null || return 1
     url=$(tr -d '\000' < "$file" | grep -o 's:8:"api_call";s:[0-9]*:"[^"]*"' | head -n 1 | sed 's/.*:"\([^"]*\)"$/\1/')
     import_url_domain "$url"
 }
@@ -832,7 +832,7 @@ import_resolve_path() {
     local out nl=$'\n'
 
     IMPORT_RESOLVED=""
-    out=$(readlink -f -- "$1" </dev/null 2>/dev/null && printf x) || return 1
+    out=$( { readlink -f -- "$1" 2>/dev/null && printf x; } </dev/null) || return 1
     out=${out%x}
     out=${out%"$nl"}
     [ -n "$out" ] || return 1
@@ -3376,7 +3376,7 @@ import_rsync_progress() {
     if [[ ! "$pace" =~ ^[1-9][0-9]{0,3}$ ]] || [ "$pace" -gt 3600 ]; then pace=300; fi
     # mawk otherwise waits for a full input buffer. Its interactive mode
     # requires newline records, so normalize rsync carriage returns first.
-    if awk -W version 2>&1 | grep -q '^mawk '; then awk_options=(-W interactive); fi
+    if awk -W version 2>&1 | grep '^mawk ' >/dev/null; then awk_options=(-W interactive); fi
     import_progress_lines | awk ${awk_options[@]+"${awk_options[@]}"} -v total_bytes="$total_bytes" -v total_files="$total_files" \
         -v terminal="$terminal" -v state="$state" -v entries="$entries" -v counted="$counted" -v disks="$disks" \
         -v stats="$stats" -v columns="$columns" -v pace="$pace" '
@@ -3911,7 +3911,7 @@ import_remote_files() (
         # time. IMPORT_SIZE_TIMEOUT=0 asks for the whole count anyway.
         count_flag=$(import_count_timeout_file "$destination") || count_flag=""
         if [ -z "$plan" ] && [ "${IMPORT_SIZE_TIMEOUT:-300}" != 0 ] && [ -n "$count_flag" ] && [ -f "$count_flag" ] &&
-            find "$destination/" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null | grep -q . &&
+            find "$destination/" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null | grep . >/dev/null &&
             [ -n "$saved" ]; then
             skip_count=yes
         elif [ -n "$plan" ]; then

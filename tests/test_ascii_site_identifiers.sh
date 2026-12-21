@@ -9,7 +9,7 @@ cd "$work"
 
 # C.UTF-8 does not reproduce language-specific collation on glibc.
 language=en_US.UTF-8
-if ! LC_ALL="$language" locale charmap 2>/dev/null | grep -iq '^UTF-8$'; then
+if ! LC_ALL="$language" locale charmap 2>/dev/null | grep -i '^UTF-8$' >/dev/null; then
     mkdir locales
     if ! localedef --no-archive -i en_US -f UTF-8 "$work/locales/$language" 2>/dev/null; then
         echo 'SKIP: en_US.UTF-8 is unavailable and cannot be generated locally.'
@@ -20,7 +20,7 @@ fi
 export LC_ALL="$language"
 
 locales=(C "$language")
-if LC_ALL=ja_JP.UTF-8 locale charmap 2>/dev/null | grep -iq '^UTF-8$'; then
+if LC_ALL=ja_JP.UTF-8 locale charmap 2>/dev/null | grep -i '^UTF-8$' >/dev/null; then
     locales+=(ja_JP.UTF-8)
 fi
 

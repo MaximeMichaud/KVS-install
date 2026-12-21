@@ -22,8 +22,8 @@ docker() {
                 return 91
             fi
             if [[ -e $work/check-services && ( $* == 'compose up -d' || $* == 'compose down' ) ]]; then
-                command docker compose config --services | grep -Fxq extra || return 94
-                command docker compose config | grep -Fxq "name: site" || return 95
+                command docker compose config --services | grep -Fx extra >/dev/null || return 94
+                command docker compose config | grep -Fx "name: site" >/dev/null || return 95
                 echo "$*" >> "$work/rendered"
             fi
             if [[ "$*" == 'compose config' ]]; then command docker "$@"; fi

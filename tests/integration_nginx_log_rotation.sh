@@ -110,7 +110,7 @@ assert_each_request_once() {
         fi | sort | uniq -c > "$TEST_DIR/${kind}.counts"
         [ "$(wc -l < "$TEST_DIR/${kind}.counts")" -eq "$expected" ] ||
             fail "pass ${pass}: $(wc -l < "$TEST_DIR/${kind}.counts") of ${expected} ${kind} lines are in the logs"
-        if awk '$1 != 1' "$TEST_DIR/${kind}.counts" | grep -q .; then
+        if awk '$1 != 1' "$TEST_DIR/${kind}.counts" | grep . >/dev/null; then
             fail "pass ${pass}: a ${kind} line is logged more than once"
         fi
     done
@@ -157,7 +157,7 @@ assert_each_request_once 1
 
 docker exec "$container" sh -c '[ -L /var/log/nginx/access.log ] && [ -L /var/log/nginx/error.log ]' ||
     fail "the links to the container output were touched"
-if docker logs "$container" 2>&1 | grep -q 'WARNING'; then
+if docker logs "$container" 2>&1 | grep 'WARNING' >/dev/null; then
     fail "the rotation reported a problem: $(docker logs "$container" 2>&1 | grep WARNING | head -n 1)"
 fi
 echo "PASS: Nginx site logs rotate under load without losing a line ($NGINX_TEST_IMAGE)"

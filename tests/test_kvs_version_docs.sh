@@ -9,7 +9,7 @@ cd "$work"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 readme="$root/README.md"
-if head -n 1 "$readme" | grep -Fq 'Tested with'; then fail "unqualified versions in the title"; fi
+if head -n 1 "$readme" | grep -F 'Tested with' >/dev/null; then fail "unqualified versions in the title"; fi
 grep -Fq 'For older unencoded files,' "$readme" || fail "missing Docker override scope"
 grep -Fq "an explicit \`KVS_PHP_VERSION\`" "$readme" || fail "missing Docker override"
 minimum=$(sed -n 's/^KVS_MIN=//p' "$root/.github/release.env")

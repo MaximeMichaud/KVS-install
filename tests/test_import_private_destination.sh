@@ -148,5 +148,5 @@ chmod 644 "$dest/$config"
 chmod 700 "$dest"
 LOCK_CONFIG=yes bash "$tmp/permissions" > "$tmp/init.log" 2>&1 || fail 'unapplied credential mode stopped init'
 [ "$(stat -c %a "$dest/$config")" = 644 ] && [ "$(stat -c %a "$dest")" = 755 ] || fail 'expected a live site with the original file mode'
-grep -F '[WARN]' "$tmp/init.log" | grep -F "$dest/$config (mode 644)" | grep -Fq "chmod 600 \"$dest/$config\"" || fail 'missing credential path, effective mode or chmod command in warning'
+grep -F '[WARN]' "$tmp/init.log" | grep -F "$dest/$config (mode 644)" | grep -F "chmod 600 \"$dest/$config\"" >/dev/null || fail 'missing credential path, effective mode or chmod command in warning'
 echo 'PASS: local, archive and remote imports protect credentials behind a private directory'

@@ -260,7 +260,7 @@ assert_asset_security_headers() {
         request "$@" "$base/$asset"
         [ "$http_status" = 200 ] || fail "public asset $base/$asset failed: HTTP $http_status"
         if [ "$(security_headers)" != "$expected" ] ||
-            ! tr -d '\r' < "$TEST_DIR/headers" | grep -qix 'access-control-allow-origin: \*'; then
+            ! tr -d '\r' < "$TEST_DIR/headers" | grep -ix 'access-control-allow-origin: \*' >/dev/null; then
             printf 'FAIL: %s does not send the security headers of %s/proof.css with its CORS header: %s\n' \
                 "$base/$asset" "$base" "$(security_headers | tr '\n' ' ')" >&2
             asset_header_failures=$((asset_header_failures + 1))

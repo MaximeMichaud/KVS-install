@@ -190,7 +190,7 @@ done
 
 # A floating tag in the lock itself must also fail the offline check.
 sed "s|^\(debian${tab}-${tab}[^@]*\)@.*|\1|" "$lock" > "$TEST_DIR/unpinned.lock"
-cp -r "$docker_dir" "$TEST_DIR/unpinned"
+cp -R "$docker_dir" "$TEST_DIR/unpinned"
 sed -i 's|debian:trixie-slim@sha256:[0-9a-f]*|debian:trixie-slim|g' \
     "$TEST_DIR/unpinned"/{php,cron,init}/Dockerfile "$TEST_DIR/unpinned/docker-compose.yml" \
     "$TEST_DIR/unpinned/multi-site/docker-compose.site.yml.template"

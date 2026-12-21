@@ -127,7 +127,7 @@ plan_harness="$TEST_DIR/plan-harness.sh"
 } > "$plan_harness"
 grep -q '^setup_plan_admin_password() {' "$plan_harness" ||
     fail "setup_plan_admin_password not found in setup.sh"
-grep -A1 -x 'KVS_ADMIN_LOGIN="admin"' "$SETUP" | grep -qx 'setup_plan_admin_password || exit 1' ||
+grep -A1 -x 'KVS_ADMIN_LOGIN="admin"' "$SETUP" | grep -x 'setup_plan_admin_password || exit 1' >/dev/null ||
     fail "setup.sh does not plan the admin password, or goes on when the check fails"
 
 run_plan() {

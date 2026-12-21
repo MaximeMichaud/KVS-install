@@ -56,7 +56,7 @@ set -e
 [ "$phpmyadmin_status" -eq 42 ] ||
     fail "phpMyAdmin one-shot exit 42 became ${phpmyadmin_status}"
 [ "$kvs_status" -eq 43 ] || fail "KVS one-shot exit 43 became ${kvs_status}"
-if docker ps -aq --filter "label=com.docker.compose.project=${PROJECT_NAME}" | grep -q .; then
+if docker ps -aq --filter "label=com.docker.compose.project=${PROJECT_NAME}" | grep . >/dev/null; then
     fail "a disposable one-shot container remained after --rm"
 fi
 

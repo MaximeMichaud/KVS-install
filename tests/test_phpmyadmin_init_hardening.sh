@@ -192,10 +192,10 @@ assert_no_transients() {
 
     if find "$target" -mindepth 1 -maxdepth 1 \
         \( -name '.kvs-install-next.*' -o -name '.kvs-install-backup.*' -o \
-        -name '.kvs-install-complete.*' \) -print -quit | grep -q .; then
+        -name '.kvs-install-complete.*' \) -print -quit | grep . >/dev/null; then
         fail "phpMyAdmin promotion left a transient target entry"
     fi
-    if find "$temp_root" -mindepth 1 -print -quit | grep -q .; then
+    if find "$temp_root" -mindepth 1 -print -quit | grep . >/dev/null; then
         fail "phpMyAdmin initialization left a temporary download or staging tree"
     fi
 }
@@ -585,7 +585,7 @@ ${EMPTIED_TMP}"
         fail "${name}: the hand-over left no valid completion marker"
     [ ! -s "${case_dir}/curl.log" ] || fail "${name}: the hand-over attempted a download"
     [ ! -s "${case_dir}/apk.log" ] || fail "${name}: the hand-over attempted package installation"
-    if find "$target" -maxdepth 1 -name '.config.inc.php.*' -print -quit | grep -q .; then
+    if find "$target" -maxdepth 1 -name '.config.inc.php.*' -print -quit | grep . >/dev/null; then
         fail "${name}: the hand-over left its temporary configuration behind"
     fi
     assert_no_transients "$target" "$temp_root"
@@ -723,7 +723,7 @@ grep -Fxq "ERROR: Could not give the phpMyAdmin files to its own PHP-FPM user" \
     cmp -s "${rewrite_dir}/config.before" "${rewrite_target}/config.inc.php"; } ||
     fail "a failed rewrite changed the configuration of the earlier release"
 [ ! -e "${rewrite_target}/.kvs-install-complete" ] || fail "a failed rewrite kept the completion marker"
-if find "$rewrite_target" -maxdepth 1 -name '.config.inc.php.*' -print -quit | grep -q .; then
+if find "$rewrite_target" -maxdepth 1 -name '.config.inc.php.*' -print -quit | grep . >/dev/null; then
     fail "a failed rewrite left its temporary configuration behind"
 fi
 

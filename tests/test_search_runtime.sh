@@ -238,7 +238,7 @@ grep -Fq 'The build of every index from the database goes on: run ./reconfigure.
 cmp .env waiting.env || fail 'enable out of time changed saved search settings'
 rm -f volume/kvs-rebuild-before-start
 if grep -Eq 'compose (down|up)|volume rm|--force-recreate|/init-kvs.sh' calls; then fail 'search operation changed the whole installation'; fi
-if grep -E 'compose (--profile [a-z]+ )*rm ' calls | grep -Fvxq 'compose --profile manticore rm --stop --force manticore'; then
+if grep -E 'compose (--profile [a-z]+ )*rm ' calls | grep -Fvx 'compose --profile manticore rm --stop --force manticore' >/dev/null; then
     fail 'search operation removed another container than Manticore'
 fi
 if bash reconfigure.sh --manticore enable --import-status >/dev/null 2>&1; then fail 'mixed actions accepted'; fi

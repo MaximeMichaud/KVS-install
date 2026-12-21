@@ -936,18 +936,18 @@ test_ssh_setup_validates_and_builds_the_options() {
     IMPORT_SSH_CONTROL_DIR="$TMP_ROOT/ctl" import_ssh_setup old.example.com 2222 deploy "" yes yes
     [ "$IMPORT_SSH_TARGET" = deploy@old.example.com ] || fail "target user@host"
     [ "$(stat -c %a "$TMP_ROOT/ctl")" = 700 ] || fail "the control directory is private"
-    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^StrictHostKeyChecking=accept-new$' || fail "unknown hosts are accepted only on request"
-    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^ControlMaster=auto$' || fail "one multiplexed connection"
-    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q "^ControlPath=$TMP_ROOT/ctl/ssh-%C$" || fail "control path in the private directory"
-    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^BatchMode=yes$' || fail "batch mode when asked"
-    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^2222$' || fail "the port is passed"
-    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^-i$' && fail "no identity option without a key"
+    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^StrictHostKeyChecking=accept-new$' >/dev/null || fail "unknown hosts are accepted only on request"
+    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^ControlMaster=auto$' >/dev/null || fail "one multiplexed connection"
+    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep "^ControlPath=$TMP_ROOT/ctl/ssh-%C$" >/dev/null || fail "control path in the private directory"
+    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^BatchMode=yes$' >/dev/null || fail "batch mode when asked"
+    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^2222$' >/dev/null || fail "the port is passed"
+    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^-i$' >/dev/null && fail "no identity option without a key"
 
     touch "$TMP_ROOT/my key"
     IMPORT_SSH_CONTROL_DIR="$TMP_ROOT/ctl" import_ssh_setup old.example.com 22 root "$TMP_ROOT/my key" no
-    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^BatchMode=yes$' && fail "no batch mode when not asked"
-    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^StrictHostKeyChecking' && fail "ssh asks about an unknown host key unless told otherwise"
-    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^IdentitiesOnly=yes$' || fail "a given key is the only one tried"
+    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^BatchMode=yes$' >/dev/null && fail "no batch mode when not asked"
+    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^StrictHostKeyChecking' >/dev/null && fail "ssh asks about an unknown host key unless told otherwise"
+    printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^IdentitiesOnly=yes$' >/dev/null || fail "a given key is the only one tried"
     rsh=$(import_ssh_rsh)
     [[ "$rsh" == "ssh -o ControlMaster=auto -o ControlPath=$TMP_ROOT/ctl/ssh-%C -o ControlPersist=15m -o ServerAliveInterval=30 -o ConnectTimeout=20 -p 22 -i '$TMP_ROOT/my key' -o IdentitiesOnly=yes" ]] ||
         fail "the rsync shell string quotes the key path: $rsh"
@@ -977,9 +977,9 @@ EOF
         IMPORT_SSH_CONTROL_DIR="$TMP_ROOT/ctl" import_ssh_setup old.example.com 22 root "" yes no "s3cret pass" || exit 1
         [ "${IMPORT_SSH_COMMAND[*]}" = "sshpass -e ssh" ] || exit 2
         [ "${SSHPASS-}" = "s3cret pass" ] || exit 3
-        printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^BatchMode=yes$' && exit 4
-        printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^StrictHostKeyChecking=yes$' || exit 5
-        printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^NumberOfPasswordPrompts=1$' || exit 6
+        printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^BatchMode=yes$' >/dev/null && exit 4
+        printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^StrictHostKeyChecking=yes$' >/dev/null || exit 5
+        printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^NumberOfPasswordPrompts=1$' >/dev/null || exit 6
         rsh=$(import_ssh_rsh)
         [[ "$rsh" == "sshpass -e ssh -o ControlMaster=auto"* ]] || exit 7
         [[ "$rsh" != *s3cret* ]] || exit 8
@@ -990,7 +990,7 @@ EOF
         # Without a password ssh runs bare, batch mode as asked.
         IMPORT_SSH_CONTROL_DIR="$TMP_ROOT/ctl" import_ssh_setup old.example.com 22 root "" yes no "" || exit 13
         [ "${IMPORT_SSH_COMMAND[*]}" = ssh ] || exit 14
-        printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep -q '^BatchMode=yes$' || exit 15
+        printf '%s\n' "${IMPORT_SSH_OPTS[@]}" | grep '^BatchMode=yes$' >/dev/null || exit 15
         exit 0
     ) || fail "a password must reach ssh through sshpass and its environment only (case $?)"
     pass "a password reaches ssh through sshpass and its environment only"
@@ -1423,22 +1423,22 @@ test_password_protected_archives_are_refused_with_a_reason() {
     (cd "$layout" && "$SEVEN_ZIP" a -bd -bso0 -psecret -mhe=on "$TMP_ROOT/locked-header.7z" . >/dev/null)
 
     # Listings still work without the password, except with an encrypted header.
-    import_archive_list "$TMP_ROOT/locked.zip" unzip | grep -q 'admin/include/setup.php$' || fail "an encrypted zip still lists"
-    import_archive_list "$TMP_ROOT/locked.7z" "$SEVEN_ZIP" | grep -q 'admin/include/setup.php$' || fail "an encrypted 7z still lists"
+    import_archive_list "$TMP_ROOT/locked.zip" unzip | grep 'admin/include/setup.php$' >/dev/null || fail "an encrypted zip still lists"
+    import_archive_list "$TMP_ROOT/locked.7z" "$SEVEN_ZIP" | grep 'admin/include/setup.php$' >/dev/null || fail "an encrypted 7z still lists"
     out=$(import_archive_list "$TMP_ROOT/locked-header.7z" "$SEVEN_ZIP" 2>&1 >/dev/null) && fail "an encrypted 7z header cannot be listed without the password"
-    echo "$out" | grep -q 'password protected' || fail "the listing failure must name the password (got: $out)"
+    echo "$out" | grep 'password protected' >/dev/null || fail "the listing failure must name the password (got: $out)"
 
     # The configuration cannot come out, the extraction neither, and nothing waits for a prompt.
     out=$(import_archive_peek "$TMP_ROOT/locked.zip" unzip www/ "$TMP_ROOT/peek-locked-zip" 2>&1 >/dev/null) && fail "an encrypted zip must not peek"
-    echo "$out" | grep -q 'password protected' || fail "the zip peek failure must name the password (got: $out)"
+    echo "$out" | grep 'password protected' >/dev/null || fail "the zip peek failure must name the password (got: $out)"
     out=$(import_archive_peek "$TMP_ROOT/locked.7z" "$SEVEN_ZIP" www/ "$TMP_ROOT/peek-locked-7z" 2>&1 >/dev/null) && fail "an encrypted 7z must not peek"
-    echo "$out" | grep -q 'password protected' || fail "the 7z peek failure must name the password (got: $out)"
+    echo "$out" | grep 'password protected' >/dev/null || fail "the 7z peek failure must name the password (got: $out)"
     stage="$TMP_ROOT/stage-locked"
     out=$(import_archive_extract "$TMP_ROOT/locked.zip" unzip "$stage" 2>&1 >/dev/null) && fail "an encrypted zip must not extract"
-    echo "$out" | grep -q 'password protected' || fail "the zip extraction failure must name the password (got: $out)"
+    echo "$out" | grep 'password protected' >/dev/null || fail "the zip extraction failure must name the password (got: $out)"
     rm -rf "$stage"
     out=$(import_archive_extract "$TMP_ROOT/locked.7z" "$SEVEN_ZIP" "$stage" 2>&1 >/dev/null) && fail "an encrypted 7z must not extract"
-    echo "$out" | grep -q 'password protected' || fail "the 7z extraction failure must name the password (got: $out)"
+    echo "$out" | grep 'password protected' >/dev/null || fail "the 7z extraction failure must name the password (got: $out)"
     rm -rf "$stage"
     pass "password protected archives are refused with a reason, without waiting on a prompt"
 }
@@ -1658,10 +1658,10 @@ test_links_leading_out_are_confirmed_before_the_copy() {
     [ "$(import_kv "$report" external_links)" = 5 ] || fail "the report must count the links leading out: $(grep '^external' "$report")"
     setup_function import_remote_show_links
     out=$(IMPORT_REMOTE_PRIVILEGES=root import_remote_show_links "$report")
-    printf '%s\n' "$out" | grep -Fq 'Links leading out of the site (5, 5 to check): the copy brings what they point to, read on the old server as root, into files PHP owns here:' ||
+    printf '%s\n' "$out" | grep -F 'Links leading out of the site (5, 5 to check): the copy brings what they point to, read on the old server as root, into files PHP owns here:' >/dev/null ||
         fail "the summary must say what the transfer does with the links: $out"
-    printf '%s\n' "$out" | grep -Fxq "    file       contents/videos/innocent.txt -> $outside/secret" || fail "the summary must list each link: $out"
-    printf '%s\n' "$out" | grep -Fxq "    file       contents/store/nested.txt -> $outside/secret" || fail "the summary must list the links further out: $out"
+    printf '%s\n' "$out" | grep -Fx "    file       contents/videos/innocent.txt -> $outside/secret" >/dev/null || fail "the summary must list each link: $out"
+    printf '%s\n' "$out" | grep -Fx "    file       contents/store/nested.txt -> $outside/secret" >/dev/null || fail "the summary must list the links further out: $out"
     status=0
     (HEADLESS=y import_confirm_external_links "$report" "Way out.") > "$TMP_ROOT/out.txt" 2>&1 || status=$?
     if [ "$status" -ne 1 ] || ! grep -Fq 'Way out. Or set IMPORT_EXTERNAL_LINKS=copy' "$TMP_ROOT/out.txt"; then
@@ -1675,14 +1675,14 @@ test_links_leading_out_are_confirmed_before_the_copy() {
     # is never taken for a set accepted before.
     printf 'external_links=25\nexternal_links_review=25\nexternal_links_complete=no\nexternal_links_digest=%s\nexternal_link_1=review|file|a -> /x\nexternal_link_2=review|directory|b -> /y\n' "$digest" > "$TMP_ROOT/out-many.txt"
     out=$(IMPORT_REMOTE_PRIVILEGES=sudo import_remote_show_links "$TMP_ROOT/out-many.txt")
-    printf '%s\n' "$out" | grep -Fxq '    and 23 more' || fail "the links beyond the list must be counted: $out"
-    printf '%s\n' "$out" | grep -Fq 'the copy may follow more than listed' || fail "an unfinished search must be said: $out"
+    printf '%s\n' "$out" | grep -Fx '    and 23 more' >/dev/null || fail "the links beyond the list must be counted: $out"
+    printf '%s\n' "$out" | grep -F 'the copy may follow more than listed' >/dev/null || fail "an unfinished search must be said: $out"
     (HEADLESS=y IMPORT_EXTERNAL_LINKS_ACCEPTED=$digest import_confirm_external_links "$TMP_ROOT/out-many.txt" "") > /dev/null 2>&1 &&
         fail "an unfinished search is never the set accepted before"
     printf 'external_links=0\nexternal_links_review=0\nexternal_links_complete=no\n' > "$TMP_ROOT/out-unknown.txt"
     out=$(import_remote_show_links "$TMP_ROOT/out-unknown.txt")
-    printf '%s\n' "$out" | grep -Fq 'could not run' || fail "a search that could not run must be said: $out"
-    printf '%s\n' "$out" | grep -q 'contents directory on another disk' && fail "a search that could not run is no layout: $out"
+    printf '%s\n' "$out" | grep -F 'could not run' >/dev/null || fail "a search that could not run must be said: $out"
+    printf '%s\n' "$out" | grep 'contents directory on another disk' >/dev/null && fail "a search that could not run is no layout: $out"
     (HEADLESS=y import_confirm_external_links "$TMP_ROOT/out-unknown.txt" "") > /dev/null 2>&1 && fail "an unfinished search must be asked about"
     (HEADLESS=y import_confirm_external_links /dev/null "") > /dev/null 2>&1 || fail "no link, nothing to ask"
     printf 'external_links=1\nexternal_links_review=1\nexternal_links_special=1\nexternal_links_complete=yes\nexternal_link_1=refused|special|c -> /dev/sda\n' > "$TMP_ROOT/out-special.txt"
@@ -1697,8 +1697,8 @@ test_links_leading_out_are_confirmed_before_the_copy() {
     # The setup asks after the summary and its paths to leave behind, and
     # before anything is written or transferred.
     inspect=$(sed -n '/^import_inspect_remote() {/,/^}/p' "$REPO_ROOT/docker/setup.sh")
-    printf '%s\n' "$inspect" | grep -Fxq '    import_remote_show_links "$IMPORT_REMOTE_REPORT"' || fail "the remote summary must show the links"
-    printf '%s\n' "$inspect" | sed -n '1,/^    import_ssh_setup "$IMPORT_REMOTE_HOST"/p' | grep -Fxq '    import_confirm_external_links /dev/null "" || exit 1' ||
+    printf '%s\n' "$inspect" | grep -Fx '    import_remote_show_links "$IMPORT_REMOTE_REPORT"' >/dev/null || fail "the remote summary must show the links"
+    printf '%s\n' "$inspect" | sed -n '1,/^    import_ssh_setup "$IMPORT_REMOTE_HOST"/p' | grep -Fx '    import_confirm_external_links /dev/null "" || exit 1' >/dev/null ||
         fail "a wrong IMPORT_EXTERNAL_LINKS must stop the run before the old server is contacted"
     gate=$(printf '%s\n' "$inspect" | grep -n '^    import_confirm_external_links "$IMPORT_REMOTE_REPORT" \\$' | cut -d: -f1) || gate=""
     load=$(printf '%s\n' "$inspect" | grep -n '^    import_remote_load_excludes "$IMPORT_REMOTE_REPORT"$' | cut -d: -f1) || load=""
@@ -1797,9 +1797,9 @@ test_the_links_found_after_the_copy_are_compared_with_the_list_shown() {
     import_compare_external_links "$dir/shown" "$dir/after" "$dest" old.example.test > "$dir/out" 2>&1 || status=$?
     [ "$status" -eq 1 ] || fail "links the import cannot clear must stop it (status $status): $(cat "$dir/out")"
     [ -e "$dest/odd"$'\n'"name" ] && [ -f "$outside/videos/v.txt" ] || fail "nothing outside what can be named beyond doubt may be removed"
-    sed -n '/Remove yourself/,$p' "$dir/out" | grep -Fxq '    odd%0Aname' || fail "the escaped path is left to the operator: $(cat "$dir/out")"
-    sed -n '/Remove yourself/,$p' "$dir/out" | grep -Fxq '    ../x' || fail "the climbing path is left to the operator: $(cat "$dir/out")"
-    sed -n '/Remove yourself/,$p' "$dir/out" | grep -Fxq '    away/videos/v.txt' || fail "the path leading out is left to the operator: $(cat "$dir/out")"
+    sed -n '/Remove yourself/,$p' "$dir/out" | grep -Fx '    odd%0Aname' >/dev/null || fail "the escaped path is left to the operator: $(cat "$dir/out")"
+    sed -n '/Remove yourself/,$p' "$dir/out" | grep -Fx '    ../x' >/dev/null || fail "the climbing path is left to the operator: $(cat "$dir/out")"
+    sed -n '/Remove yourself/,$p' "$dir/out" | grep -Fx '    away/videos/v.txt' >/dev/null || fail "the path leading out is left to the operator: $(cat "$dir/out")"
 
     # A search that could not run, ran on another directory, or no longer
     # finished: what the copy followed is not known.
@@ -1885,7 +1885,7 @@ test_links_are_searched_again_after_the_copy_of_a_directory() {
     status=0
     OUT_BETWEEN=plant_odd_name copy_from_directory "$site" y "" "" || status=$?
     [ "$status" -eq 1 ] || fail "a link with an odd name must stop the import (status $status): $(cat "$TMP_ROOT/out.txt")"
-    sed -n '/Remove yourself/,$p' "$TMP_ROOT/out.txt" | grep -Fxq '    contents/odd%0Aname' || fail "the odd name is left to the operator: $(cat "$TMP_ROOT/out.txt")"
+    sed -n '/Remove yourself/,$p' "$TMP_ROOT/out.txt" | grep -Fx '    contents/odd%0Aname' >/dev/null || fail "the odd name is left to the operator: $(cat "$TMP_ROOT/out.txt")"
     rm -f "$site/contents/odd"$'\n'"name"
 
     # One level below a contents directory on another disk, a link to a
@@ -2355,8 +2355,8 @@ EOF
     ) || fail "a later pass must keep the modes the init set and leave an unchanged file alone (case $?)"
     grep -F 'old.example.com:' "$bin/local-rsync" > "$TMP_ROOT/modes-transfers" ||
         fail "no rsync from the old server was seen"
-    if grep -v -F -e '--chown=1000:1000' "$TMP_ROOT/modes-transfers" | grep -q . ||
-        grep -v -F -e '--no-perms' "$TMP_ROOT/modes-transfers" | grep -q .; then
+    if grep -v -F -e '--chown=1000:1000' "$TMP_ROOT/modes-transfers" | grep . >/dev/null ||
+        grep -v -F -e '--no-perms' "$TMP_ROOT/modes-transfers" | grep . >/dev/null; then
         fail "every rsync from the old server must write 1000:1000 and keep the modes here: $(head -n 1 "$TMP_ROOT/modes-transfers")"
     fi
     pass "a later pass keeps the owner and modes the init set"
@@ -2602,7 +2602,7 @@ EOF
     # coreutils Ubuntu 26.04 defaults to) the number of the signal alone.
     case "$status" in
         143) ;;
-        15) timeout --version 2>/dev/null | grep -q uutils || fail "interruption must return TERM, got $status" ;;
+        15) timeout --version 2>/dev/null | grep uutils >/dev/null || fail "interruption must return TERM, got $status" ;;
         *) fail "interruption must return TERM, got $status" ;;
     esac
     [ "$(wc -l < "$plan/pids")" -eq 8 ] || fail "four rsync workers and their children must have started"
@@ -2779,7 +2779,7 @@ EOF
     # A directory is not spread over the chunks: its files follow each
     # other in the chunk lists taken in order.
     for ((i = 1; i <= chunks; i++)); do cat "$bin/list-$i"; done | tr '\0' '\n' |
-        sed -n 's|^\./contents/screens/\([abc]\)/.*|\1|p' | uniq | tr -d '\n' | grep -qx abc ||
+        sed -n 's|^\./contents/screens/\([abc]\)/.*|\1|p' | uniq | tr -d '\n' | grep -x abc >/dev/null ||
         fail "the files of a directory must stay together in the chunks"
     # Chunk 1 started on an empty destination; a later one found files the
     # workers had already copied.

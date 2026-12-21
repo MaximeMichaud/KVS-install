@@ -386,7 +386,7 @@ test_both_images_install_the_same_yt_dlp() {
     cmp -s "$ROOT_DIR/docker/php/yt-dlp.sh" "$ROOT_DIR/docker/cron/yt-dlp.sh" ||
         fail "the PHP-FPM and cron images must carry the same yt-dlp command"
     # yt-dlp-update unpacks the release it fetches.
-    sed -n '/apt-get install/,/rm -rf \/var\/lib\/apt\/lists/p' "$CRON_DOCKERFILE" | grep -Eq '^[[:space:]]+unzip \\$' ||
+    sed -n '/apt-get install/,/rm -rf \/var\/lib\/apt\/lists/p' "$CRON_DOCKERFILE" | grep -E '^[[:space:]]+unzip \\$' >/dev/null ||
         fail "the cron image must install unzip, which yt-dlp-update needs"
     pass "both images install the same checked yt-dlp release, the directory build of their architecture"
 }

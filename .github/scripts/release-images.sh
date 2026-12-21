@@ -121,9 +121,9 @@ done < <(find "$digests_dir" -name '*.txt' | sort)
 # refuses a list where a series lacks one of them too, but only once it has
 # read every image from its registry; this says which one is missing.
 for series in $(printf '%s\n' "${series_seen[@]}" | sort -u); do
-    printf '%s\n' "${fpm_series[@]}" | grep -Fqx -- "$series" ||
+    printf '%s\n' "${fpm_series[@]}" | grep -Fx -- "$series" >/dev/null ||
         die "PHP ${series} has a cron image but no php-fpm image: the release matrix must build both"
-    printf '%s\n' "${cron_series[@]}" | grep -Fqx -- "$series" ||
+    printf '%s\n' "${cron_series[@]}" | grep -Fx -- "$series" >/dev/null ||
         die "PHP ${series} has a php-fpm image but no cron image: the release matrix must build both"
 done
 

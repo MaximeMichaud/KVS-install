@@ -179,7 +179,7 @@ kill -0 "$first" || fail "remove did not reach its last prompt"
 for action in add start stop remove proxy-config; do
     refused bash "$work/docker/manager/site-manager.sh" "$action" site.test < /dev/null
 done
-bash "$work/docker/manager/site-manager.sh" list | grep -Fq 'No sites configured yet' || fail "lock directory listed as a site"
+bash "$work/docker/manager/site-manager.sh" list | grep -F 'No sites configured yet' >/dev/null || fail "lock directory listed as a site"
 bash "$work/docker/manager/site-manager.sh" proxy-config other.test >/dev/null
 printf 'y\n' >&7
 wait "$first"

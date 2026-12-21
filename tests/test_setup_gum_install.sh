@@ -157,7 +157,7 @@ pass "a tarball that does not match its pinned sha256 is refused"
 # never installed.
 out=$(STUB_TARBALL="$WORK/x86_64.tar.gz" run_install noexec)
 grep -qx 'rc=0' <<< "$out" || fail "a TMPDIR mounted noexec must not keep gum from installing, got: $out"
-"$WORK/noexec/bin/gum" --version | grep -q "v$pinned_version" || fail "the gum installed past a noexec TMPDIR must run"
+"$WORK/noexec/bin/gum" --version | grep "v$pinned_version" >/dev/null || fail "the gum installed past a noexec TMPDIR must run"
 no_leftovers noexec
 pass "nothing runs from TMPDIR, so a noexec one does not keep gum away"
 
@@ -166,7 +166,7 @@ out=$(STUB_TARBALL="$WORK/x86_64.tar.gz" run_install verified)
 grep -qx 'rc=0' <<< "$out" || fail "the pinned tarball must install, got: $out"
 gum_bin_is "$out" "$WORK/verified/bin/gum" || fail "the installed gum must be the one GUM_BIN names, got: $out"
 [ "$(stat -c %a "$WORK/verified/bin/gum")" = 755 ] || fail "the installed gum must be mode 755"
-"$WORK/verified/bin/gum" --version | grep -q "v$pinned_version" || fail "the installed gum must run"
+"$WORK/verified/bin/gum" --version | grep "v$pinned_version" >/dev/null || fail "the installed gum must run"
 grep -qx "https://github.com/charmbracelet/gum/releases/download/v${pinned_version}/gum_${pinned_version}_Linux_x86_64.tar.gz" \
     "$WORK/verified/curl.log" || fail "the pinned release must be downloaded, got: $(cat "$WORK/verified/curl.log")"
 no_leftovers verified
@@ -215,7 +215,7 @@ printf '#!/bin/sh\nkill -SEGV $$\n' > "$WORK/left/bin/gum"
 chmod 755 "$WORK/left/bin/gum"
 out=$(STUB_TARBALL="$WORK/x86_64.tar.gz" run_install left)
 grep -qx 'rc=0' <<< "$out" || fail "a gum that does not run must be replaced, got: $out"
-"$WORK/left/bin/gum" --version | grep -q "v$pinned_version" || fail "the broken gum must be replaced by the pinned one"
+"$WORK/left/bin/gum" --version | grep "v$pinned_version" >/dev/null || fail "the broken gum must be replaced by the pinned one"
 pass "a gum that does not run in the install directory is replaced"
 
 # When the replacement cannot be downloaded, the broken one is gone, so the

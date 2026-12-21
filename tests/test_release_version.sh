@@ -38,7 +38,7 @@ refused() {
     local tag=$1 want=$2 out status=0
     out=$(run "$tag" 2>&1) || status=$?
     [ "$status" -ne 0 ] || fail "$tag was accepted"
-    printf '%s\n' "$out" | grep -Fq "$want" || fail "$tag: the message does not say '$want': $out"
+    printf '%s\n' "$out" | grep -F "$want" >/dev/null || fail "$tag: the message does not say '$want': $out"
 }
 
 accepted 26.10.0 false
@@ -117,8 +117,8 @@ refused_by_api() {
     local name=$1 api=$2 want=$3 out status=0
     out=$(asked "$api" 2>&1) || status=$?
     [ "$status" -ne 0 ] || fail "$name: the run went on: $out"
-    printf '%s\n' "$out" | grep -Fq -- "$want" || fail "$name: the message does not say '$want': $out"
-    if printf '%s\n' "$out" | grep -q '^version='; then
+    printf '%s\n' "$out" | grep -F -- "$want" >/dev/null || fail "$name: the message does not say '$want': $out"
+    if printf '%s\n' "$out" | grep '^version=' >/dev/null; then
         fail "$name: the version was described although the run stops: $out"
     fi
 }
@@ -134,5 +134,5 @@ status=0
 out=$(env -u GH_TOKEN -u GITHUB_TOKEN GITHUB_ACTIONS=true GITHUB_REPOSITORY=example/kvs-install \
     "$SCRIPT" 26.11.0 2>&1) || status=$?
 [ "$status" -ne 0 ] || fail "a run in GitHub Actions without a token skipped the check: $out"
-printf '%s\n' "$out" | grep -Fq 'GH_TOKEN are needed' || fail "the missing token is not named: $out"
+printf '%s\n' "$out" | grep -F 'GH_TOKEN are needed' >/dev/null || fail "the missing token is not named: $out"
 echo "PASS: a release that exists, or an answer that is not a 404, stops the run"

@@ -3172,7 +3172,7 @@ recover_user_data() {
     [[ -e "$saved" || -L "$saved" ]] || continue
     target="$install_dir/docker/${saved#"$backup_dir"/}"
     [[ ! -e "$target" && ! -L "$target" ]] || continue
-    if mkdir -p -- "${target%/*}" && cp -r -- "$saved" "$target"; then
+    if mkdir -p -- "${target%/*}" && cp -R -- "$saved" "$target"; then
       back+=("${saved#"$backup_dir"/}")
     else
       echo "${red}$saved could not go back to $target: copy it there before you run the installer again${normal}" >&2
@@ -3406,7 +3406,7 @@ backup_user_data() {
     chmod 600 "$backup_dir/.env" || return $?
   fi
   if [[ -d "$install_dir/docker/kvs-archive" ]]; then
-    cp -r "$install_dir/docker/kvs-archive" "$backup_dir/" || return $?
+    cp -R "$install_dir/docker/kvs-archive" "$backup_dir/" || return $?
   fi
   echo "${cyan}Backed up .env and kvs-archive${normal}"
 }
@@ -3428,7 +3428,7 @@ restore_user_data() {
     cp "$backup_dir/.env" "$install_dir/docker/" || return $?
   fi
   if [[ -d "$backup_dir/kvs-archive" ]]; then
-    cp -r "$backup_dir/kvs-archive" "$install_dir/docker/" || return $?
+    cp -R "$backup_dir/kvs-archive" "$install_dir/docker/" || return $?
   fi
 }
 
