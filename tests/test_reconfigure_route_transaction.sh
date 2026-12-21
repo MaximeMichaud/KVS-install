@@ -76,6 +76,9 @@ hang_at() {
     echo "$!" > "$work/child"
     touch "$work/hung"
     wait "$!"
+    # The docker ps subshell can outlive the killed driver. Stop here so
+    # its flock probe cannot recreate .routes during fixture cleanup.
+    exit 1
 }
 # Another child of the run keeps the lock descriptors it inherited past the
 # end of the transaction: the explicit unlock must free the locks anyway.
