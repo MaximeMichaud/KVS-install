@@ -13,7 +13,7 @@
 ARG PHP_VERSION=8.1
 ARG PHP_BASE=php:8.1-cli@sha256:76e563191d1ade120313a8736df24154d21da5155c0756f147c0b01bd19d9087
 ARG PHP_FROM=${PHP_BASE:-php:${PHP_VERSION}-cli}
-ARG DEBIAN_BASE=debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
+ARG DEBIAN_BASE=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 FROM ${DEBIAN_BASE} AS ffmpeg-build
 COPY build-ffmpeg.sh /usr/local/bin/build-ffmpeg
 RUN bash /usr/local/bin/build-ffmpeg

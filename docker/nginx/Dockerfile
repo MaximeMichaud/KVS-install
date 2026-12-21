@@ -3,7 +3,7 @@
 # The base is pinned by digest: a tag moves, a digest does not, so this build
 # and the release CI resolve the same bytes. Refresh it with
 # docker/bin/resolve-bases.sh, which rewrites docker/images.lock.
-ARG NGINX_BASE=nginx:mainline@sha256:5ab5b0b01097420873a3f3330f44248e34a3c2a3e8d5ee30658aeae8cb7435da
+ARG NGINX_BASE=nginx:mainline@sha256:d7651a0bea498cc758e97b83fd83bfd43971169f4a5ef8009ccda1cec48813e7
 FROM ${NGINX_BASE}
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]

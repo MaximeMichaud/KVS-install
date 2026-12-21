@@ -9,7 +9,7 @@ x-logging: &default-logging
     max-file: "${DOCKER_LOG_MAX_FILE:-3}"
 
 # The FFmpeg packages for both PHP images use this target-platform base.
-x-ffmpeg-base: &ffmpeg-base debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
+x-ffmpeg-base: &ffmpeg-base debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 services:
   nginx:

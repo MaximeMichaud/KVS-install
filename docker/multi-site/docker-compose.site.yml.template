@@ -215,7 +215,7 @@ services:
   # Cache - Memcached (alternative)
   # ===========================================================================
   memcached:
-    image: memcached:1.6.45-alpine@sha256:6a089e37cbb8acd75c80c6c0667fe57ec54db68782fb1b3afb1d0eb265e50070
+    image: memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
     container_name: ${SITE_PREFIX}-memcached
     restart: unless-stopped
     logging: *default-logging

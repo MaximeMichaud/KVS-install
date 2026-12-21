@@ -27,7 +27,7 @@ x-logging: &default-logging
 
 services:
   caddy:
-    image: caddy:2-alpine@sha256:de23def33b17fb5d1290b0f6c2add1d70780e52341896c00a4c8a2a2fe9d355e
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: kvs-caddy
     restart: unless-stopped
     logging: *default-logging
