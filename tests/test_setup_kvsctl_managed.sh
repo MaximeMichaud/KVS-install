@@ -49,7 +49,7 @@ cp "$ROOT_DIR/docker/images.lock" "$TEST_DIR/images.lock"
 # release override yet, "release" both, "override" the release override
 # alone, "plain" neither, and "stray" a kvsctl directory without a record.
 workdir() {
-    rm -rf "$TEST_DIR/root"
+    rm -rf "${TEST_DIR:?}/root"
     mkdir -p "$DOCKER_DIR"
     case "$1" in
         adopted|release|stray) mkdir -p "$TEST_DIR/root/kvsctl" ;;

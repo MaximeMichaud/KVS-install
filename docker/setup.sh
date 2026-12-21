@@ -3145,7 +3145,7 @@ import_remote_earlier_pass() {
     else
         [[ "$marker" == "ssh://$IMPORT_SSH_TARGET:$IMPORT_REMOTE_PORT/"* ]] || return 1
     fi
-    [ -d "$destination" ] && find "$destination/" -mindepth 1 -maxdepth 1 -print -quit | grep -q .
+    [ -d "$destination" ] && find "$destination/" -mindepth 1 -maxdepth 1 -print -quit | grep . >/dev/null
 }
 
 # The old server answers through kvs-export.sh, piped over one SSH
@@ -3882,7 +3882,7 @@ import_files_only() {
     echo "Next: once the writes on the old site are frozen, the same command without IMPORT_FILES_ONLY (with VOLUME_CHOICE=1 after a completed import) exports a fresh dump, copies what changed since this pass and loads the database."
     project=${COMPOSE_PROJECT_NAME:-}
     if [ "$env_domain" = "$DOMAIN" ] && [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] &&
-        docker ps -q --filter "label=com.docker.compose.project=$project" 2>/dev/null | grep -q .; then
+        docker ps -q --filter "label=com.docker.compose.project=$project" 2>/dev/null | grep . >/dev/null; then
         echo -e "${YELLOW}The containers of $project still run on these files, now with the old server's setup.php and setup_db.php: the copy of the site they serve fails until that pass sets the files up for this server again.${NC}"
     fi
 }
@@ -3962,19 +3962,19 @@ detect_cloudflare() {
 
         # Check for Cloudflare proxy indicators (orange cloud only)
         # 1. CF-Ray - Most reliable, present on 99%+ of proxied requests
-        if echo "$response" | grep -qi "^cf-ray:"; then
+        if echo "$response" | grep -i "^cf-ray:" >/dev/null; then
             cf_detected=1
             break
         fi
 
         # 2. Server header - Backup check (can be customized but usually present)
-        if echo "$response" | grep -qi "^server:.*cloudflare"; then
+        if echo "$response" | grep -i "^server:.*cloudflare" >/dev/null; then
             cf_detected=1
             break
         fi
 
         # 3. CF-Cache-Status - Present when caching is active
-        if echo "$response" | grep -qi "^cf-cache-status:"; then
+        if echo "$response" | grep -i "^cf-cache-status:" >/dev/null; then
             cf_detected=1
             break
         fi
@@ -4722,7 +4722,7 @@ container_publishes_host_port() {
 
 caddy_publishes_required_multi_site_ports() {
     docker ps --filter "name=^/kvs-caddy$" --format '{{.Names}}' 2>/dev/null |
-        grep -Fxq kvs-caddy || return 1
+        grep -Fx kvs-caddy >/dev/null || return 1
     container_publishes_host_port kvs-caddy 80 tcp 80 &&
         container_publishes_host_port kvs-caddy 443 tcp 443 &&
         container_publishes_host_port kvs-caddy 443 udp 443
@@ -5328,7 +5328,7 @@ detect_ioncube() {
         # 3. <?php //[hex] - IonCube file header pattern
         if grep -q "extension_loaded('ionCube Loader')" "$TEST_FILE" 2>/dev/null || \
            grep -q "_il_exec" "$TEST_FILE" 2>/dev/null || \
-           head -n 1 "$TEST_FILE" | grep -qE '^\s*<\?php\s+//[0-9a-f]{5,6}'; then
+           head -n 1 "$TEST_FILE" | grep -E '^\s*<\?php\s+//[0-9a-f]{5,6}' >/dev/null; then
             echo -e "${GREEN}✓ IonCube encoded files detected${NC}"
             detected_ioncube=YES
         else
@@ -5342,7 +5342,7 @@ detect_ioncube() {
 
             if grep -q "extension_loaded('ionCube Loader')" "$TEST_FILE" 2>/dev/null || \
                grep -q "_il_exec" "$TEST_FILE" 2>/dev/null || \
-               head -n 1 "$TEST_FILE" | grep -qE '^\s*<\?php\s+//[0-9a-f]{5,6}'; then
+               head -n 1 "$TEST_FILE" | grep -E '^\s*<\?php\s+//[0-9a-f]{5,6}' >/dev/null; then
                 echo -e "${GREEN}✓ IonCube encoded files detected${NC}"
                 detected_ioncube=YES
             else
@@ -5880,7 +5880,7 @@ select_mode() {
         1|'')
             if [ "$MODE" = "multi" ] && \
                docker ps --filter "name=^/kvs-caddy$" --format '{{.Names}}' \
-                   2>/dev/null | grep -Fxq 'kvs-caddy'; then
+                   2>/dev/null | grep -Fx 'kvs-caddy' >/dev/null; then
                 echo -e "${RED}ERROR: Stop the shared Caddy proxy before switching to single-site mode${NC}"
                 echo "Run: ./multi-site/site-manager.sh caddy-stop"
                 return 1
@@ -6388,7 +6388,7 @@ import_require_empty_volume() {
 
     [ "$IMPORT_MODE" = true ] || return 0
     volume_name=$(compose_mariadb_volume_name)
-    docker volume ls -q | grep -q "^${volume_name}$" || return 0
+    docker volume ls -q | grep "^${volume_name}$" >/dev/null || return 0
     if [ "${VOLUME_CHOICE:-}" != "1" ] && [ "${HEADLESS:-}" != "y" ]; then
         echo ""
         echo -e "${YELLOW}The database volume ${volume_name} exists; an import needs an empty one.${NC}"
@@ -6455,7 +6455,7 @@ ask_existing_volume() {
     fi
 
     # Check if volume exists
-    if docker volume ls -q | grep -q "^${VOLUME_NAME}$"; then
+    if docker volume ls -q | grep "^${VOLUME_NAME}$" >/dev/null; then
         # Detect MariaDB version in volume by reading upgrade info file
         # MariaDB 11.0+ uses mariadb_upgrade_info, 10.x uses mysql_upgrade_info.
         # It is read with the Alpine images.lock pins, the one phpmyadmin-init
@@ -6479,7 +6479,7 @@ ask_existing_volume() {
         if [ -n "$VOLUME_MAJOR_MINOR" ] && [ "$VOLUME_MAJOR_MINOR" != "$SELECTED_MAJOR_MINOR" ]; then
             VERSION_MISMATCH=true
             # Check if it's a downgrade (can't use bc, use version comparison)
-            if printf '%s\n' "$VOLUME_MAJOR_MINOR" "$SELECTED_MAJOR_MINOR" | sort -V | head -1 | grep -q "^${SELECTED_MAJOR_MINOR}$"; then
+            if printf '%s\n' "$VOLUME_MAJOR_MINOR" "$SELECTED_MAJOR_MINOR" | sort -V | head -1 | grep "^${SELECTED_MAJOR_MINOR}$" >/dev/null; then
                 IS_DOWNGRADE=true
             fi
         fi
@@ -7487,7 +7487,7 @@ fi
 retirement_finish || exit 1
 stop_for_configured_ports || exit 1
 # Open firewall ports if ufw is active
-if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+if command -v ufw >/dev/null 2>&1 && ufw status | grep "Status: active" >/dev/null; then
     echo -e "${CYAN}Opening configured public firewall ports...${NC}"
     ufw allow "${PUBLIC_HTTP_PORT}/tcp" >/dev/null 2>&1
     if [ "$PUBLIC_HTTPS_PORT" != "$PUBLIC_HTTP_PORT" ]; then

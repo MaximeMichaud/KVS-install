@@ -99,15 +99,15 @@ awk -F '\t' 'BEGIN { OFS = "\t" } $1 == "mariadb" && $2 == "11.4" { $2 = "-" } {
     "$TEST_DIR/images.lock" > "$TEST_DIR/bad-series.lock"
 refused "a MariaDB entry without a series" "$TEST_DIR/bad-series.lock" "$TEST_DIR/digests" "is not major.minor"
 
-cp -r "$TEST_DIR/digests" "$TEST_DIR/no-nginx"
+cp -R "$TEST_DIR/digests" "$TEST_DIR/no-nginx"
 rm "$TEST_DIR/no-nginx/nginx.txt"
 refused "a build without the nginx digest" "$TEST_DIR/images.lock" "$TEST_DIR/no-nginx" "no digest recorded for nginx"
 
-cp -r "$TEST_DIR/digests" "$TEST_DIR/empty-digest"
+cp -R "$TEST_DIR/digests" "$TEST_DIR/empty-digest"
 printf 'php-fpm@8.1=\n' > "$TEST_DIR/empty-digest/php-fpm8.1.txt"
 refused "an empty PHP variant digest" "$TEST_DIR/images.lock" "$TEST_DIR/empty-digest" "empty digest for php-fpm@8.1"
 
-cp -r "$TEST_DIR/digests" "$TEST_DIR/no-php"
+cp -R "$TEST_DIR/digests" "$TEST_DIR/no-php"
 rm "$TEST_DIR/no-php/"php-fpm*.txt "$TEST_DIR/no-php/"cron*.txt
 refused "a build without PHP variants" "$TEST_DIR/images.lock" "$TEST_DIR/no-php" "no PHP variant image was recorded"
 
@@ -116,13 +116,13 @@ refused "a lock without memcached" "$TEST_DIR/no-memcached.lock" "$TEST_DIR/dige
 
 # A stack runs php-fpm and cron of one PHP series: a series built for only
 # one of them would be refused when the manifest is signed.
-cp -r "$TEST_DIR/digests" "$TEST_DIR/no-cron-8.4"
+cp -R "$TEST_DIR/digests" "$TEST_DIR/no-cron-8.4"
 rm "$TEST_DIR/no-cron-8.4/cron8.4.txt"
 refused "a PHP series without its cron image" "$TEST_DIR/images.lock" "$TEST_DIR/no-cron-8.4" "PHP 8.4 has a php-fpm image but no cron image"
-cp -r "$TEST_DIR/digests" "$TEST_DIR/no-fpm-8.1"
+cp -R "$TEST_DIR/digests" "$TEST_DIR/no-fpm-8.1"
 rm "$TEST_DIR/no-fpm-8.1/php-fpm8.1.txt"
 refused "a PHP series without its php-fpm image" "$TEST_DIR/images.lock" "$TEST_DIR/no-fpm-8.1" "PHP 8.1 has a cron image but no php-fpm image"
-cp -r "$TEST_DIR/digests" "$TEST_DIR/no-cron"
+cp -R "$TEST_DIR/digests" "$TEST_DIR/no-cron"
 rm "$TEST_DIR/no-cron/"cron*.txt
 refused "a build without any cron image" "$TEST_DIR/images.lock" "$TEST_DIR/no-cron" "no cron image"
 echo "PASS: a lock or a build that misses an image stops the release"

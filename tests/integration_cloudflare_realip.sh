@@ -180,7 +180,7 @@ address 127.0.0.1 -H 'CF-Connecting-IP: 203.0.113.42'
 if docker exec "$container" test -e /run/kvs-nginx/cloudflare-realip.conf; then fail 'disabled restart kept its stale fragment'; fi
 docker exec "$container" test -s /run/kvs-nginx/operator.conf || fail 'disabled restart deleted another fragment'
 grep -Fxq '# Operator file must survive.' "$TEST_DIR/enabled/conf.d/operator.conf" || fail 'operator file was changed'
-if find "$TEST_DIR/enabled/conf.d" -name '*cloudflare*' | grep -q .; then fail 'runtime config leaked into persistent conf.d'; fi
+if find "$TEST_DIR/enabled/conf.d" -name '*cloudflare*' | grep . >/dev/null; then fail 'runtime config leaked into persistent conf.d'; fi
 
 fixture untrusted shipped
 start untrusted true

@@ -1176,7 +1176,7 @@ rewritten_branch_case() {
     fail "the update lost the KVS archive" || return 1
   grep -q 'DOMAIN=example.com' "$KVS_INSTALL_DIR/docker/.env.example" ||
     fail "the local edit of a tracked file stayed" || return 1
-  grep -A1 'Local changes to these files' "$temp_dir/out" | grep -q 'docker/.env.example' ||
+  grep -A1 'Local changes to these files' "$temp_dir/out" | grep 'docker/.env.example' >/dev/null ||
     fail "the edited file was replaced without being named" || return 1
   [[ ! -e "$temp_dir/clones" ]] || fail "the copy was cloned again although the repository answered" || return 1
   [[ ! -e "$KVS_BACKUP_DIR" ]] || fail "the temporary backup was left behind" || return 1

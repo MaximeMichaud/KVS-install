@@ -806,7 +806,7 @@ EOF
                 import_remote_files "$site" "$dest" yes '/tmp/*' '/contents/videos/nested/skip' >/dev/null
             [ ! -e "$dest/contents/.rsync-partial" ] || fail "rsync copied its partial directory"
         else
-            tar --version 2>/dev/null | grep -q 'GNU tar' || continue
+            tar --version 2>/dev/null | grep 'GNU tar' >/dev/null || continue
             # Exercise the importer's tar command, including its wildcard flags.
             # shellcheck disable=SC2329  # Called by import_remote_files.
             import_ssh() { sh -s; }
@@ -1002,7 +1002,7 @@ EOF
             status=0
             SITE="$site" PATH="$bin:$MIN_BIN" PARTIAL=yes FORMAT=$format kvs_measure_worker "$site" "$bin" 1 tar > "$out" || status=$?
             [ "$status" = 7 ] || fail "$format walk returned $status for du status 7"
-            tr '\0' '\n' < "$out" | grep -q "^4112$(printf '\t')" || fail "$format walk lost the subtotal"
+            tr '\0' '\n' < "$out" | grep "^4112$(printf '\t')" >/dev/null || fail "$format walk lost the subtotal"
         done
         # A du killed during the root pass has listed names, not the root:
         # the size of the last one is no subtotal.
@@ -1222,7 +1222,7 @@ entry_value() {
 
 # has_pattern <detect output> <pattern>: the pattern is among the exclude_N lines.
 has_pattern() {
-    sed -n 's/^exclude_[0-9]*=//p' "$1" | grep -Fxq -- "$2"
+    sed -n 's/^exclude_[0-9]*=//p' "$1" | grep -Fx -- "$2" >/dev/null
 }
 
 test_detect_reports_the_entries_and_what_stays_behind() {
@@ -1309,11 +1309,11 @@ test_storage_servers_keep_their_columns() {
         source "$lib"
         import_remote_show_servers "$out"
     ) || fail "the setup must show the servers"
-    printf '%s\n' "$shown" | grep -Fxq '    FTP / EU: remote (https://cdn.example.com/a|b), stays where it is' || fail "the setup summary: $shown"
-    printf '%s\n' "$shown" | grep -Fxq '    S3 bucket: remote (no URL), stays where it is' || fail "the setup summary: $shown"
-    printf '%s\n' "$shown" | grep -Fxq '    Odd disk: /mnt/a/b, OUTSIDE the site directory: not transferred, and its path is not rewritten' ||
+    printf '%s\n' "$shown" | grep -Fx '    FTP / EU: remote (https://cdn.example.com/a|b), stays where it is' >/dev/null || fail "the setup summary: $shown"
+    printf '%s\n' "$shown" | grep -Fx '    S3 bucket: remote (no URL), stays where it is' >/dev/null || fail "the setup summary: $shown"
+    printf '%s\n' "$shown" | grep -Fx '    Odd disk: /mnt/a/b, OUTSIDE the site directory: not transferred, and its path is not rewritten' >/dev/null ||
         fail "the setup summary: $shown"
-    printf '%s\n' "$shown" | grep -Eq '(FTP|S3 bucket|1|https).*OUTSIDE' && fail "the setup calls no remote server outside: $shown"
+    printf '%s\n' "$shown" | grep -E '(FTP|S3 bucket|1|https).*OUTSIDE' >/dev/null && fail "the setup calls no remote server outside: $shown"
     unset STUB_SERVERS
     rm -f "$archive"
     pass "storage servers keep their columns"
@@ -1386,7 +1386,7 @@ test_entry_plan_refuses_unrepresentable_directories() {
         fi
         grep -Fq -- "$(printf '%q' "$dir")" "$site.err" || fail "the refusal did not identify the directory"
         [ ! -e "$archive" ] || fail "published the refused archive"
-        grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fvq '[--help]' && fail "started the dump before checking the plan"
+        grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fv '[--help]' >/dev/null && fail "started the dump before checking the plan"
         rm -r -- "${site:?}/${dir:?}"
     done
     local bin="$TMP_ROOT/plan-bin"
@@ -1520,7 +1520,7 @@ STUB
     grep -q 'bsdtar - libarchive.*tmp and compiled templates.*GNU tar or BusyBox tar.*gtar' "$site.err" || fail "missing tar implementation diagnostic"
     if grep -q second-banner-line "$site.err"; then fail "printed the whole version banner"; fi
     [ ! -e "$archive" ] || fail "published an archive with unsupported exclusions"
-    grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fvq '[--help]' && fail "started the dump before checking tar"
+    grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fv '[--help]' >/dev/null && fail "started the dump before checking tar"
     ln -s "$MIN_BIN/tar" "$bin/gtar"
     run_export "$bin:$STUB_BIN:$MIN_BIN" "$site.out" "$site.err" -y -o "$archive" archive "$site" ||
         fail "GNU gtar did not replace bsdtar"
@@ -1541,7 +1541,7 @@ STUB
             fail "accepted incorrect exclusion behavior for $pattern"
         fi
         grep -q 'cannot leave the excluded paths out' "$site.err" || fail "missing matching diagnostic"
-        grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fvq '[--help]' && fail "checked matching after the dump"
+        grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fv '[--help]' >/dev/null && fail "checked matching after the dump"
     done
     pass "tar with unknown exclusion matching is refused before the dump"
 }
@@ -1599,7 +1599,7 @@ EOF
             rm -f "$archive" "$TMP_ROOT/plain-tar.argv"
             TAR_ARGV_LOG="$TMP_ROOT/plain-tar.argv" REAL_TAR="$MIN_BIN/tar" run_export "$bin:$STUB_BIN:$MIN_BIN" "$out" "$err" \
                 -y -o "$archive" archive "$site" || fail "$kind tar: the archive failed: $(cat "$err")"
-            grep -F ' [www] ' "$TMP_ROOT/plain-tar.argv" | grep -Eq '\] \[--exclude=\.kvs-export\.[^]]*\] \[-C\] ' ||
+            grep -F ' [www] ' "$TMP_ROOT/plain-tar.argv" | grep -E '\] \[--exclude=\.kvs-export\.[^]]*\] \[-C\] ' >/dev/null ||
                 fail "$kind tar lost the staging exclusion: $(cat "$TMP_ROOT/plain-tar.argv")"
             # Status 1 of such a tar is any error, never "files changed".
             rm -f "$archive"
@@ -1626,7 +1626,7 @@ EOF
             grep -q "^ERROR: the tar of this server cannot leave the excluded paths out" "$err" ||
                 fail "$kind tar: the refusal must explain: $(cat "$err")"
             grep -q "unrecognized option\|tar failed" "$err" && fail "$kind tar: the archive was attempted: $(cat "$err")"
-            grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fvq '[--help]' && fail "$kind tar: the refusal came after the dump was started"
+            grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fv '[--help]' >/dev/null && fail "$kind tar: the refusal came after the dump was started"
             [ ! -e "$archive" ] || fail "$kind tar: the refused archive was written"
             continue
         fi
@@ -1653,7 +1653,7 @@ EOF
         rm -f "$archive"
         REAL_TAR="$MIN_BIN/tar" run_export "$bin:$STUB_BIN:$MIN_BIN" "$out" "$err" -y -o "$archive" \
             --exclude backup --exclude 'b\q' --include .c1 archive "$site" && fail "$kind tar: a path the patterns also match must stop the archive"
-        grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fvq '[--help]' && fail "$kind tar: the refusal came after the dump was started"
+        grep 'mariadb-dump argv:' "$STUB_LOG" | grep -Fv '[--help]' >/dev/null && fail "$kind tar: the refusal came after the dump was started"
         grep -q "is not GNU tar" "$err" || fail "$kind tar: the refusal must explain: $(cat "$err")"
         grep -Fxq "  $site/lib/www/backup" "$err" || fail "$kind tar: the refusal must name the path: $(cat "$err")"
         grep -Fq "$site/backup/www/backup" "$err" && fail "$kind tar: a path that stays behind anyway was named"
@@ -1701,7 +1701,7 @@ EOF
         logged=${logged/" $expected"/}
     done
     [ "$logged" = ' [--anchored]' ] || fail "the options of GNU tar changed: $logged"
-    grep -F ' [www] ' "$TMP_ROOT/plain-tar.argv" | grep -Eq ' \[--no-anchored\] \[--exclude=\.kvs-export\.[^]]*\] \[-C\] ' ||
+    grep -F ' [www] ' "$TMP_ROOT/plain-tar.argv" | grep -E ' \[--no-anchored\] \[--exclude=\.kvs-export\.[^]]*\] \[-C\] ' >/dev/null ||
         fail "GNU tar lost the staging exclusion: $(cat "$TMP_ROOT/plain-tar.argv")"
     pass "exclusions reach a tar that is not GNU tar"
 }
@@ -1807,7 +1807,7 @@ external_lines() {
 }
 
 has_external_line() {
-    external_lines "$1" | grep -Fxq -- "$2"
+    external_lines "$1" | grep -Fx -- "$2" >/dev/null
 }
 
 # Fixture directories owned by root cannot stand for a site: give them a
@@ -1877,7 +1877,7 @@ test_detect_lists_the_links_leading_out_of_the_site() {
         fail "an excluded part brought back by a link must be searched: $(external_lines "$out")"
     has_external_line "$out" "review|file|contents/b/leak -> $outside/secret" ||
         fail "an excluded part of the site brought back by a link must be searched: $(external_lines "$out")"
-    external_lines "$out" | grep -Eq '\|(store/sub|backup)/' && fail "the excluded paths themselves stay out: $(external_lines "$out")"
+    external_lines "$out" | grep -E '\|(store/sub|backup)/' >/dev/null && fail "the excluded paths themselves stay out: $(external_lines "$out")"
     assert_key "$out" external_links_complete yes
     rm -f "$disk/contents/again" "$site/contents/b"
     # So does one into a directory deep inside such a part.
@@ -2028,7 +2028,7 @@ STAT
     has_external_line "$out" "review|directory|contents/root-owned -> $root_owned" || fail "a directory root owns must be checked: $(external_lines "$out")"
     has_external_line "$out" "review|directory|contents/other-owned -> $other_owned" || fail "a directory of another user must be checked: $(external_lines "$out")"
     has_external_line "$out" "review|directory|contents/shm -> /dev/shm" || fail "a system directory of the owner must be checked: $(external_lines "$out")"
-    external_lines "$out" | head -n 7 | grep -q '^allowed|' && fail "the links to check come first: $(external_lines "$out")"
+    external_lines "$out" | head -n 7 | grep '^allowed|' >/dev/null && fail "the links to check come first: $(external_lines "$out")"
 
     # The fingerprint covers the links to check: the same set gives the
     # same one, a changed target or a new link another, an accepted link
@@ -2447,8 +2447,8 @@ test_the_password_reaches_the_client_only_through_the_environment() {
 
     grep -Fq "env: MYSQL_PWD=[$REAL_PASSWORD]" "$STUB_LOG" ||
         fail "the unescaped password must reach the client through MYSQL_PWD: $(cat "$STUB_LOG")"
-    argv_lines | grep -Fq "$REAL_PASSWORD" && fail "the password must never appear in the argv"
-    argv_lines | grep -Fq "$PHP_PASSWORD_LITERAL" && fail "the escaped password must never appear in the argv either"
+    argv_lines | grep -F "$REAL_PASSWORD" >/dev/null && fail "the password must never appear in the argv"
+    argv_lines | grep -F "$PHP_PASSWORD_LITERAL" >/dev/null && fail "the escaped password must never appear in the argv either"
     assert_key "$out" db_password_hint "it********"
 
     make_site "$TMP_ROOT/password-short" "https://short.example.com" localhost "abc"
@@ -2469,13 +2469,13 @@ test_the_connection_follows_the_host_written_in_setup_db() {
 
     make_site "$TMP_ROOT/host-local" "https://a.example.com" "localhost"
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$TMP_ROOT/host-local" || fail "detect must succeed"
-    argv_lines | grep -Fq -- '[-h]' && fail "localhost must use the socket the client defaults to"
-    argv_lines | grep -Fq -- '[--connect-timeout=10]' || fail "the client must be given a connect timeout"
-    argv_lines | grep -Fq -- '[-u] [kvs]' || fail "the database user must be passed"
+    argv_lines | grep -F -- '[-h]' >/dev/null && fail "localhost must use the socket the client defaults to"
+    argv_lines | grep -F -- '[--connect-timeout=10]' >/dev/null || fail "the client must be given a connect timeout"
+    argv_lines | grep -F -- '[-u] [kvs]' >/dev/null || fail "the database user must be passed"
 
     make_site "$TMP_ROOT/host-port" "https://b.example.com" "db.example.com:3307"
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$TMP_ROOT/host-port" || fail "detect must succeed"
-    argv_lines | grep -Fq -- '[-h] [db.example.com] [-P] [3307]' ||
+    argv_lines | grep -F -- '[-h] [db.example.com] [-P] [3307]' >/dev/null ||
         fail "host:port must split into -h and -P: $(argv_lines)"
     assert_key "$out" db_host "db.example.com:3307"
 
@@ -2484,17 +2484,17 @@ test_the_connection_follows_the_host_written_in_setup_db() {
     # requested: the dump would come from the default instance.
     make_site "$TMP_ROOT/host-local-port" "https://e.example.com" "localhost:3307"
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$TMP_ROOT/host-local-port" || fail "detect must succeed"
-    argv_lines | grep -Fq -- '[--protocol=tcp] [-h] [localhost] [-P] [3307]' ||
+    argv_lines | grep -F -- '[--protocol=tcp] [-h] [localhost] [-P] [3307]' >/dev/null ||
         fail "localhost:port must force TCP on the port: $(argv_lines)"
 
     make_site "$TMP_ROOT/host-socket" "https://c.example.com" "localhost:/run/mysqld/mysqld.sock"
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$TMP_ROOT/host-socket" || fail "detect must succeed"
-    argv_lines | grep -Fq -- '[-S] [/run/mysqld/mysqld.sock]' ||
+    argv_lines | grep -F -- '[-S] [/run/mysqld/mysqld.sock]' >/dev/null ||
         fail "host:/path must become a socket: $(argv_lines)"
 
     make_site "$TMP_ROOT/host-remote" "https://d.example.com" "db.example.com"
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$TMP_ROOT/host-remote" || fail "detect must succeed"
-    argv_lines | grep -Fq -- '[-h] [db.example.com]' || fail "a bare host must be passed with -h"
+    argv_lines | grep -F -- '[-h] [db.example.com]' >/dev/null || fail "a bare host must be passed with -h"
 
     # IPv6: a bare address holds several colons and no port, a port comes
     # after the address in brackets, and the clients take no brackets.
@@ -2508,9 +2508,9 @@ test_the_connection_follows_the_host_written_in_setup_db() {
         host=${host%%|*}
         make_site "$TMP_ROOT/host-ipv6-$i" "https://f$i.example.com" "$host"
         run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$TMP_ROOT/host-ipv6-$i" || fail "detect must succeed for $host"
-        argv_lines | grep -F -- "[--connect-timeout=10] $expected" | grep -Fq -- '[-N] [-B]' ||
+        argv_lines | grep -F -- "[--connect-timeout=10] $expected" | grep -F -- '[-N] [-B]' >/dev/null ||
             fail "DB_HOST $host must connect with $expected: $(argv_lines | head -n 1)"
-        argv_lines | grep -Fq -- '[-P]' && [[ "$expected" != *'[-P]'* ]] && fail "DB_HOST $host has no port: $(argv_lines | head -n 1)"
+        argv_lines | grep -F -- '[-P]' >/dev/null && [[ "$expected" != *'[-P]'* ]] && fail "DB_HOST $host has no port: $(argv_lines | head -n 1)"
         assert_key "$out" db_host "$host"
     done
     pass "the connection follows the host written in setup_db.php"
@@ -2669,21 +2669,21 @@ test_the_dump_uses_the_compressor_that_is_installed() {
     plain=$(gzip -dc < "$out") || fail "without zstd the dump must be gzip compressed"
     grep -Fq 'CREATE TABLE `ktvs_options`' <<< "$plain" || fail "the dump must carry the tables"
     grep -Fq -- '-- Dump completed' <<< "$plain" || fail "the dump must carry the completion line"
-    argv_lines | grep -Fq -- '[--single-transaction]' || fail "the dump needs --single-transaction"
-    argv_lines | grep -Fq -- '[--no-autocommit]' || fail "the dump must batch INSERT statements during replay"
-    argv_lines | grep -Fq -- '[--extended-insert]' || fail "system options must not disable grouped INSERT statements"
-    argv_lines | grep -Fq -- '[--disable-keys]' || fail "the dump must defer non-unique MyISAM index maintenance"
-    argv_lines | grep -Fq -- '[--net-buffer-length=1048576]' || fail "system options must not shrink the INSERT statement buffer"
-    argv_lines | grep -Fq -- '[--opt]' && fail "the grouped options must not override the selected locking mode"
-    argv_lines | grep -Fq -- '[--quick]' || fail "the dump needs --quick"
-    argv_lines | grep -Fq -- '[--hex-blob]' || fail "the dump needs --hex-blob"
-    argv_lines | grep -Fq -- '[--triggers]' || fail "the dump needs --triggers"
-    argv_lines | grep -Fq -- '[--default-character-set=utf8mb4]' || fail "the dump needs the utf8mb4 charset"
-    argv_lines | grep -Fq -- '[--no-tablespaces]' || fail "the dump needs --no-tablespaces"
-    argv_lines | grep -Fq -- '[--max-allowed-packet=512M]' || fail "the dump needs a large packet size"
-    argv_lines | grep -Fq -- '[oldsite]' || fail "the database name must be the last argument"
-    argv_lines | grep -Fq -- '[--routines]' && fail "--routines must not be used"
-    argv_lines | grep -Fq -- '[--databases]' && fail "--databases must not be used"
+    argv_lines | grep -F -- '[--single-transaction]' >/dev/null || fail "the dump needs --single-transaction"
+    argv_lines | grep -F -- '[--no-autocommit]' >/dev/null || fail "the dump must batch INSERT statements during replay"
+    argv_lines | grep -F -- '[--extended-insert]' >/dev/null || fail "system options must not disable grouped INSERT statements"
+    argv_lines | grep -F -- '[--disable-keys]' >/dev/null || fail "the dump must defer non-unique MyISAM index maintenance"
+    argv_lines | grep -F -- '[--net-buffer-length=1048576]' >/dev/null || fail "system options must not shrink the INSERT statement buffer"
+    argv_lines | grep -F -- '[--opt]' >/dev/null && fail "the grouped options must not override the selected locking mode"
+    argv_lines | grep -F -- '[--quick]' >/dev/null || fail "the dump needs --quick"
+    argv_lines | grep -F -- '[--hex-blob]' >/dev/null || fail "the dump needs --hex-blob"
+    argv_lines | grep -F -- '[--triggers]' >/dev/null || fail "the dump needs --triggers"
+    argv_lines | grep -F -- '[--default-character-set=utf8mb4]' >/dev/null || fail "the dump needs the utf8mb4 charset"
+    argv_lines | grep -F -- '[--no-tablespaces]' >/dev/null || fail "the dump needs --no-tablespaces"
+    argv_lines | grep -F -- '[--max-allowed-packet=512M]' >/dev/null || fail "the dump needs a large packet size"
+    argv_lines | grep -F -- '[oldsite]' >/dev/null || fail "the database name must be the last argument"
+    argv_lines | grep -F -- '[--routines]' >/dev/null && fail "--routines must not be used"
+    argv_lines | grep -F -- '[--databases]' >/dev/null && fail "--databases must not be used"
     grep -Fq "env: MYSQL_PWD=[$REAL_PASSWORD]" "$STUB_LOG" || fail "the dump tool must get the password from the environment"
     # A password in root's .my.cnf beats MYSQL_PWD, so the clients must not
     # see the caller's home nor MYSQL_HOME (case 1045 on a box with .my.cnf).
@@ -2691,7 +2691,7 @@ test_the_dump_uses_the_compressor_that_is_installed() {
         fail "the dump tool must run without the user option files (HOME, MYSQL_HOME)"
     grep -Fq "mariadb env: HOME=[/nonexistent] MYSQL_HOME=[]" "$STUB_LOG" ||
         fail "the probe must run without the user option files (HOME, MYSQL_HOME)"
-    argv_lines | grep -Fq "$REAL_PASSWORD" && fail "the password must never appear in the dump argv"
+    argv_lines | grep -F "$REAL_PASSWORD" >/dev/null && fail "the password must never appear in the dump argv"
 
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$site" || fail "detect must succeed"
     assert_key "$out" compressor gzip
@@ -2702,7 +2702,7 @@ test_the_dump_uses_the_compressor_that_is_installed() {
     assert_key "$out" rsync_version 3.0.9
 
     run_export "$EXTRA_BIN:$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed"
-    argv_lines | grep -Fq -- 'zstd argv: [-T0] [-3] [-q] [-c]' ||
+    argv_lines | grep -F -- 'zstd argv: [-T0] [-3] [-q] [-c]' >/dev/null ||
         fail "zstd must be called with the streaming options: $(argv_lines)"
     grep -Fq -- '-- Dump completed' "$out" || fail "the stub compressor passes the dump through unchanged"
 
@@ -2728,7 +2728,7 @@ EOF
     chmod +x "$TMP_ROOT/bin-old-zstd/zstd"
     run_export "$TMP_ROOT/bin-old-zstd:$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" ||
         fail "the dump must succeed with a zstd that has no -T option: $(cat "$err")"
-    argv_lines | grep -Fq -- 'zstd argv: [-3] [-q] [-c]' ||
+    argv_lines | grep -F -- 'zstd argv: [-3] [-q] [-c]' >/dev/null ||
         fail "a zstd without -T must compress on one thread: $(argv_lines)"
     grep -Fq -- '-- Dump completed' "$out" || fail "the dump must pass through the one-thread zstd"
     pass "the dump uses the compressor that is installed"
@@ -2744,7 +2744,7 @@ test_a_server_without_utf8mb4_is_dumped_as_utf8() {
     # on the name: "Character set 'utf8mb4' is not a compiled character set".
     STUB_UTF8MB4=0 run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" ||
         fail "the dump must succeed on a server without utf8mb4: $(cat "$err")"
-    argv_lines | grep -Fq -- '[--default-character-set=utf8]' ||
+    argv_lines | grep -F -- '[--default-character-set=utf8]' >/dev/null ||
         fail "a server without utf8mb4 must be dumped as utf8: $(argv_lines)"
     grep -q "no utf8mb4" "$err" || fail "the utf8 fallback must be announced: $(cat "$err")"
     STUB_UTF8MB4=0 run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$site" || fail "detect must succeed"
@@ -2826,7 +2826,7 @@ EOF
     # The staged export is read once, by the archive: the checksums come from
     # the stream (one sha256sum on stdin per member) and close the archive.
     [ "$(argv_lines | grep -c '^sha256sum argv:')" -eq 3 ] || fail "each bundle member must be hashed once: $(argv_lines | grep sha256sum)"
-    argv_lines | grep '^sha256sum argv:' | grep -qvFx 'sha256sum argv: []' &&
+    argv_lines | grep '^sha256sum argv:' | grep -vFx 'sha256sum argv: []' >/dev/null &&
         fail "the staged files must not be read by a separate checksum pass: $(argv_lines | grep sha256sum)"
     [ "$(tar -tzf "$out" | tail -n 1)" = SHA256SUMS ] || fail "SHA256SUMS must close the streamed bundle: $(tar -tzf "$out")"
     assert_key "$extracted/kvs-native-export.manifest" format 2
@@ -2834,10 +2834,10 @@ EOF
     assert_key "$extracted/kvs-native-export.manifest" source_database oldsite
     assert_key "$extracted/kvs-native-export.manifest" tables 1
     [ -f "$extracted/data/ktvs_options.sql" ] && [ -f "$extracted/data/ktvs_options.txt" ] || fail "native data must use the flat bundle layout"
-    argv_lines | grep -Fq '[--parallel=0]' || fail "native source reads must share one consistent connection"
-    argv_lines | grep -Fq 'mariadb-dump argv: [--no-defaults]' || fail "native exports must not inherit filtering or formatting options"
+    argv_lines | grep -F '[--parallel=0]' >/dev/null || fail "native source reads must share one consistent connection"
+    argv_lines | grep -F 'mariadb-dump argv: [--no-defaults]' >/dev/null || fail "native exports must not inherit filtering or formatting options"
     grep -Fq '[--socket=/tmp/fixture.sock]' "$STUB_LOG" || fail "native exports must preserve the resolved local socket"
-    argv_lines | grep -Fq '[--default-character-set=binary]' || fail "native data must preserve original character bytes"
+    argv_lines | grep -F '[--default-character-set=binary]' >/dev/null || fail "native data must preserve original character bytes"
     # A member the stream could not hash would leave an empty digest: the
     # export fails instead of shipping checksums the import rejects.
     mkdir "$TMP_ROOT/broken-hash-bin"
@@ -2876,8 +2876,8 @@ EOF
         fail "supported extended schema metadata must allow native export: $(cat "$err")"
     tar -xOf "$out" kvs-native-export.manifest > "$extracted/extended.manifest"
     assert_key "$extracted/extended.manifest" format 2
-    argv_lines | grep -Fq '[--single-transaction]' || fail "extended native schemas must keep one source transaction"
-    argv_lines | grep -Fq '[--parallel=0]' || fail "extended native schemas must not split source snapshots"
+    argv_lines | grep -F '[--single-transaction]' >/dev/null || fail "extended native schemas must keep one source transaction"
+    argv_lines | grep -F '[--parallel=0]' >/dev/null || fail "extended native schemas must not split source snapshots"
     unset STUB_NATIVE_GENERATED STUB_NATIVE_LOCAL_FKS
 
     run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" --database-format=directory --gzip -y \
@@ -2895,7 +2895,7 @@ EOF
 
     run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" --database-format=sql detect "$site" || fail "explicit SQL format must stay available"
     assert_key "$out" db_dump_format sql
-    argv_lines | grep -Fq 'INTO OUTFILE' && fail "explicit SQL format must not probe native filesystem access"
+    argv_lines | grep -F 'INTO OUTFILE' >/dev/null && fail "explicit SQL format must not probe native filesystem access"
 
     export STUB_NATIVE_FILE_ACCESS=no
     run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$site" || fail "auto must fall back without FILE access"
@@ -2907,7 +2907,7 @@ EOF
     grep -Fq '[--protocol=socket] [--socket=/tmp/fixture.sock] [-u] [root] [--skip-password] [oldsite]' "$STUB_LOG" ||
         fail "the dump must use the verified native root socket connection"
     grep -Fq 'mariadb-dump env: MYSQL_PWD=[]' "$STUB_LOG" || fail "root dumps must not inherit the site password"
-    argv_lines | grep -Eq 'GRANT |ALTER USER' && fail "native exports must not change grants or authentication"
+    argv_lines | grep -E 'GRANT |ALTER USER' >/dev/null && fail "native exports must not change grants or authentication"
 
     export STUB_NATIVE_ROOT_INSTANCE=another-instance
     if run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" --database-format=directory dump "$site"; then
@@ -2938,7 +2938,7 @@ EOF
     grep -Fq 'ERROR 1045' "$err" || fail "native failures must retain the database error"
     grep -Fq 'local root socket login failed' "$err" || fail "unavailable root authentication must be explicit"
     run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" --gzip dump "$site" || fail "auto must preserve SQL fallback with the site account"
-    argv_lines | grep -F 'mariadb-dump argv:' | grep -Fq '[-u] [kvs]' || fail "SQL fallback must retain the original site account"
+    argv_lines | grep -F 'mariadb-dump argv:' | grep -F '[-u] [kvs]' >/dev/null || fail "SQL fallback must retain the original site account"
     grep -Fq "mariadb-dump env: MYSQL_PWD=[$REAL_PASSWORD]" "$STUB_LOG" || fail "SQL fallback must retain the original site password"
     unset STUB_NATIVE_OWNER_UID STUB_NATIVE_ROOT_ACCESS
     unset STUB_NATIVE_FILE_ACCESS
@@ -2946,11 +2946,11 @@ EOF
     mkdir "$TMP_ROOT/native-datadir" "$TMP_ROOT/native-allowed"
     STUB_NATIVE_DATADIR_HEX=$(printf '%s' "$TMP_ROOT/native-datadir" | od -An -tx1 | tr -d ' \n')
     run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" --database-format=directory detect "$site" || fail "native export must use the actual datadir"
-    argv_lines | grep -Fq "$TMP_ROOT/native-datadir/.kvs-native-export." || fail "the native probe must avoid the general TMPDIR"
+    argv_lines | grep -F "$TMP_ROOT/native-datadir/.kvs-native-export." >/dev/null || fail "the native probe must avoid the general TMPDIR"
     export STUB_NATIVE_DIRECTORY_HEX
     STUB_NATIVE_DIRECTORY_HEX=$(printf '%s' "$TMP_ROOT/native-allowed" | od -An -tx1 | tr -d ' \n')
     run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" --database-format=directory detect "$site" || fail "secure_file_priv must remain supported"
-    argv_lines | grep -Fq "$TMP_ROOT/native-allowed/.kvs-native-export." || fail "secure_file_priv must take precedence over datadir"
+    argv_lines | grep -F "$TMP_ROOT/native-allowed/.kvs-native-export." >/dev/null || fail "secure_file_priv must take precedence over datadir"
     unset STUB_NATIVE_DIRECTORY_HEX
 
     export STUB_NATIVE_PROBE_ERROR="ERROR 1 (HY000): Can't create/write to file (Errcode: 13 Permission denied); $REAL_PASSWORD"
@@ -2971,7 +2971,7 @@ EOF
     run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$site" || fail "auto must preserve unsupported schema with SQL format"
     assert_key "$out" db_dump_format sql
     assert_key "$out" db_directory_reason 'SQL format required by source schema: triggers=1'
-    argv_lines | grep -Fq 'INTO OUTFILE' && fail "unsupported schemas must not start native filesystem probes"
+    argv_lines | grep -F 'INTO OUTFILE' >/dev/null && fail "unsupported schemas must not start native filesystem probes"
     unset STUB_NATIVE_TRIGGERS
     export STUB_NATIVE_EXTERNAL_FKS=2 STUB_NATIVE_ROUTINES=1
     run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$site" || fail "multiple unsupported schema kinds must retain SQL fallback"
@@ -2994,7 +2994,7 @@ EOF
         run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$site" || fail "unsupported $category metadata must fall back before dumping"
         assert_key "$out" db_dump_format sql
         assert_key "$out" db_directory_reason 'SQL format required by source schema: unsupported_identifiers=1'
-        argv_lines | grep -Fq 'INTO OUTFILE' && fail "unsupported identifiers must be rejected before filesystem probes"
+        argv_lines | grep -F 'INTO OUTFILE' >/dev/null && fail "unsupported identifiers must be rejected before filesystem probes"
         if run_export "$native_bin:$STUB_BIN:$MIN_BIN" "$out" "$err" --database-format=directory dump "$site"; then
             fail "explicit native export must refuse unsupported $category identifiers"
         fi
@@ -3032,12 +3032,12 @@ test_column_statistics_is_passed_only_to_a_tool_that_knows_it() {
 
     make_site "$site"
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed"
-    argv_lines | grep -Fq -- '[--column-statistics=0]' &&
+    argv_lines | grep -F -- '[--column-statistics=0]' >/dev/null &&
         fail "a tool without column statistics must not be given the option"
 
     export STUB_DUMP_COLUMN_STATISTICS=yes
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed"
-    argv_lines | grep -Fq -- '[--column-statistics=0]' ||
+    argv_lines | grep -F -- '[--column-statistics=0]' >/dev/null ||
         fail "a tool that advertises column statistics must be told to skip them"
     unset STUB_DUMP_COLUMN_STATISTICS
     pass "column statistics is passed only to a tool that knows it"
@@ -3050,12 +3050,12 @@ test_gtid_state_is_left_out_by_a_tool_that_records_it() {
 
     make_site "$site"
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed"
-    argv_lines | grep -Fq -- '[--set-gtid-purged=OFF]' &&
+    argv_lines | grep -F -- '[--set-gtid-purged=OFF]' >/dev/null &&
         fail "a tool without the GTID option must not be given it"
 
     export STUB_DUMP_GTID=yes
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed"
-    argv_lines | grep -Fq -- '[--set-gtid-purged=OFF]' ||
+    argv_lines | grep -F -- '[--set-gtid-purged=OFF]' >/dev/null ||
         fail "a tool that records the GTID state must be told not to"
     unset STUB_DUMP_GTID
     pass "GTID state is left out by a tool that records it"
@@ -3070,15 +3070,15 @@ test_non_transactional_tables_switch_the_dump_to_table_locks() {
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$site" || fail "detect must succeed"
     assert_key "$out" db_non_transactional 0
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed"
-    argv_lines | grep -Fq -- '[--single-transaction]' || fail "InnoDB tables are dumped in one transaction"
-    argv_lines | grep -Fq -- '[--lock-tables]' && fail "no table lock when every table is transactional"
+    argv_lines | grep -F -- '[--single-transaction]' >/dev/null || fail "InnoDB tables are dumped in one transaction"
+    argv_lines | grep -F -- '[--lock-tables]' >/dev/null && fail "no table lock when every table is transactional"
 
     export STUB_NON_TRANSACTIONAL=3
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect "$site" || fail "detect must succeed"
     assert_key "$out" db_non_transactional 3
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed"
-    argv_lines | grep -Fq -- '[--lock-tables]' || fail "MyISAM or Aria tables need a table lock"
-    argv_lines | grep -Fq -- '[--single-transaction]' && fail "the transaction option is useless with a table lock"
+    argv_lines | grep -F -- '[--lock-tables]' >/dev/null || fail "MyISAM or Aria tables need a table lock"
+    argv_lines | grep -F -- '[--single-transaction]' >/dev/null && fail "the transaction option is useless with a table lock"
     grep -q '3 tables use MyISAM or Aria' "$err" || fail "the lock must be announced"
     unset STUB_NON_TRANSACTIONAL
     pass "non transactional tables switch the dump to table locks"
@@ -3100,22 +3100,22 @@ test_stored_routines_and_events_travel_with_the_dump() {
     # even to find no event.
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "a database without routines must dump"
     [ -n "$(dump_argv)" ] || fail "the dump tool must run"
-    dump_argv | grep -Fq -- '[--routines]' && fail "no --routines without stored routines: $(dump_argv)"
-    dump_argv | grep -Fq -- '[--events]' && fail "no --events without events: $(dump_argv)"
+    dump_argv | grep -F -- '[--routines]' >/dev/null && fail "no --routines without stored routines: $(dump_argv)"
+    dump_argv | grep -F -- '[--events]' >/dev/null && fail "no --events without events: $(dump_argv)"
 
     export STUB_ROUTINES=2 STUB_EVENTS=1
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "routines the account can read must dump: $(cat "$err")"
-    dump_argv | grep -Fq -- '[--routines]' || fail "stored routines must travel with the dump: $(dump_argv)"
-    dump_argv | grep -Fq -- '[--events]' || fail "events must travel with the dump: $(dump_argv)"
+    dump_argv | grep -F -- '[--routines]' >/dev/null || fail "stored routines must travel with the dump: $(dump_argv)"
+    dump_argv | grep -F -- '[--events]' >/dev/null || fail "events must travel with the dump: $(dump_argv)"
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" archive "$site" --yes --dump-only --output "$archive" ||
         fail "the archive command must dump routines too: $(cat "$err")"
-    dump_argv | grep -Fq -- '[--routines] [--events]' || fail "the archive dump must carry routines and events: $(dump_argv)"
+    dump_argv | grep -F -- '[--routines] [--events]' >/dev/null || fail "the archive dump must carry routines and events: $(dump_argv)"
     rm -f "$archive"
 
     export STUB_ROUTINES=0 STUB_EVENTS=1
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "events alone must dump"
-    dump_argv | grep -Fq -- '[--events]' || fail "events alone must travel: $(dump_argv)"
-    dump_argv | grep -Fq -- '[--routines]' && fail "no --routines for events alone: $(dump_argv)"
+    dump_argv | grep -F -- '[--events]' >/dev/null || fail "events alone must travel: $(dump_argv)"
+    dump_argv | grep -F -- '[--routines]' >/dev/null && fail "no --routines for events alone: $(dump_argv)"
 
     # A routine another account defined, whose body this one may not read:
     # the dump tool would stop on it, and leaving it out would break what
@@ -3165,8 +3165,8 @@ test_routines_or_events_the_server_cannot_list_stay_behind_with_a_warning() {
             run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" archive "$site" --yes --dump-only --output "$archive" ||
                 fail "an unlistable routine kind must not stop the archive: $(cat "$err")"
         fi
-        dump_argv | grep -Fq -- '[--routines]' && fail "$command: no --routines when they cannot be listed: $(dump_argv)"
-        dump_argv | grep -Fq -- '[--events]' || fail "$command: the events must still travel: $(dump_argv)"
+        dump_argv | grep -F -- '[--routines]' >/dev/null && fail "$command: no --routines when they cannot be listed: $(dump_argv)"
+        dump_argv | grep -F -- '[--events]' >/dev/null || fail "$command: the events must still travel: $(dump_argv)"
         grep -Fq 'WARNING: the stored routines of oldsite could not be listed (ERROR 1805 (HY000) at line 1: Column count of mysql.proc is wrong' "$err" ||
             fail "$command: the warning must name the routines and the server error: $(cat "$err")"
         grep -Fq 'run mysql_upgrade (mariadb-upgrade on MariaDB 10.4 and later)' "$err" || fail "$command: the warning must give the remedy: $(cat "$err")"
@@ -3181,8 +3181,8 @@ test_routines_or_events_the_server_cannot_list_stay_behind_with_a_warning() {
     unset STUB_ROUTINES_ERROR
     export STUB_ROUTINES=2 STUB_EVENTS=0 STUB_EVENTS_ERROR=$'WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.\nERROR 1577 (HY000) at line 1: Cannot proceed, because event scheduler is disabled'
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "an unlistable event kind must not stop the dump: $(cat "$err")"
-    dump_argv | grep -Fq -- '[--events]' && fail "no --events when they cannot be listed: $(dump_argv)"
-    dump_argv | grep -Fq -- '[--routines]' || fail "the routines must still travel: $(dump_argv)"
+    dump_argv | grep -F -- '[--events]' >/dev/null && fail "no --events when they cannot be listed: $(dump_argv)"
+    dump_argv | grep -F -- '[--routines]' >/dev/null || fail "the routines must still travel: $(dump_argv)"
     grep -Fq 'WARNING: the events of oldsite could not be listed (ERROR 1577 (HY000) at line 1: Cannot proceed, because event scheduler is disabled), so the dump carries none' "$err" ||
         fail "the warning must name the events and the server error: $(cat "$err")"
     grep -Fq 'start this server with event_scheduler=OFF or ON instead of DISABLED' "$err" || fail "the warning must give the remedy: $(cat "$err")"
@@ -3191,16 +3191,16 @@ test_routines_or_events_the_server_cannot_list_stay_behind_with_a_warning() {
     # EVENTS, which the dump tool runs too, refuses it.
     export STUB_EVENTS_ERROR="ERROR 1044 (42000) at line 1: Access denied for user 'kvs'@'localhost' to database 'oldsite'"
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "an account without EVENT must still dump: $(cat "$err")"
-    dump_argv | grep -Fq -- '[--events]' && fail "no --events without the EVENT privilege: $(dump_argv)"
-    dump_argv | grep -Fq -- '[--routines]' || fail "the routines must still travel without the EVENT privilege: $(dump_argv)"
+    dump_argv | grep -F -- '[--events]' >/dev/null && fail "no --events without the EVENT privilege: $(dump_argv)"
+    dump_argv | grep -F -- '[--routines]' >/dev/null || fail "the routines must still travel without the EVENT privilege: $(dump_argv)"
     grep -Fq 'give kvs the EVENT privilege on oldsite' "$err" || fail "the warning must name the missing privilege: $(cat "$err")"
 
     # A routine count that does not read as numbers is not taken as none.
     unset STUB_EVENTS_ERROR
     export STUB_ROUTINES=two STUB_EVENTS=1
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "an unreadable count must not stop the dump: $(cat "$err")"
-    dump_argv | grep -Fq -- '[--routines]' && fail "no --routines from an unreadable count: $(dump_argv)"
-    dump_argv | grep -Fq -- '[--events]' || fail "the events must still travel with an unreadable routine count: $(dump_argv)"
+    dump_argv | grep -F -- '[--routines]' >/dev/null && fail "no --routines from an unreadable count: $(dump_argv)"
+    dump_argv | grep -F -- '[--events]' >/dev/null || fail "the events must still travel with an unreadable routine count: $(dump_argv)"
     grep -Fq 'the stored routines of oldsite could not be listed (the routine count came back unreadable)' "$err" ||
         fail "an unreadable count must be reported: $(cat "$err")"
     unset STUB_ROUTINES STUB_EVENTS
@@ -3220,7 +3220,7 @@ test_views_are_dumped_apart_when_the_tables_are_locked() {
     # InnoDB alone: the transaction covers the views, nothing changes.
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "an InnoDB dump with views must succeed"
     [ "$(dump_argv | wc -l)" = 1 ] || fail "InnoDB tables need one pass: $(dump_argv)"
-    dump_argv | grep -Fq -- '[--ignore-table=' && fail "no view is left out of a transaction: $(dump_argv)"
+    dump_argv | grep -F -- '[--ignore-table=' >/dev/null && fail "no view is left out of a transaction: $(dump_argv)"
     grep -Fq "table_type = 'VIEW'" "$STUB_LOG" && fail "the views need no listing without a table lock"
 
     # MyISAM: the locked pass leaves the views out, the second writes them
@@ -3248,7 +3248,7 @@ test_views_are_dumped_apart_when_the_tables_are_locked() {
     export STUB_VIEWS=''
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "a locked dump without views must succeed"
     [ "$(dump_argv | wc -l)" = 1 ] || fail "no view, no second pass: $(dump_argv)"
-    dump_argv | grep -Fq -- '[--lock-tables]' || fail "the tables stay locked: $(dump_argv)"
+    dump_argv | grep -F -- '[--lock-tables]' >/dev/null || fail "the tables stay locked: $(dump_argv)"
 
     # The views cannot be listed: nothing is dumped.
     export STUB_VIEWS=ktvs_stats_view STUB_VIEWS_FAIL=yes
@@ -3567,7 +3567,7 @@ test_dump_only_writes_a_dump_next_to_the_archive() {
     [ -n "$produced" ] || fail "the dump must be named after the domain and the date: $(find "$work")"
     dump_contains "$produced" 'CREATE TABLE `ktvs_options`' || fail "the dump must hold the tables"
     [ ! -s "$out" ] || fail "--dump-only into a file must print nothing on stdout"
-    find "$work" -maxdepth 1 -name '*.tar' | grep -q . && fail "--dump-only must not write an archive"
+    find "$work" -maxdepth 1 -name '*.tar' | grep . >/dev/null && fail "--dump-only must not write an archive"
 
     run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" -y --dump-only -o - "$site" ||
         fail "--dump-only with -o - must succeed"
@@ -3590,7 +3590,7 @@ test_the_dump_is_staged_next_to_the_archive_and_outside_the_site() {
         fail "the archive must be written: $(cat "$err")"
     grep -Eq "^zstd stdout: \[$work/\.kvs-export\.[^/]+/database\.sql\.zst\]$" "$STUB_LOG" ||
         fail "the dump must be staged next to the archive: $(grep 'stdout:' "$STUB_LOG")"
-    find "$work" -maxdepth 1 -name '.kvs-export.*' | grep -q . && fail "the staging directory must be removed: $(ls -A "$work")"
+    find "$work" -maxdepth 1 -name '.kvs-export.*' | grep . >/dev/null && fail "the staging directory must be removed: $(ls -A "$work")"
     archive_lists "$work/export.tar" -Fxq "database.sql.zst" || fail "the archive must hold the dump"
 
     # Two existing directories differ only by the last byte. Check the

@@ -138,7 +138,7 @@ assert_env "$ENV_FILE" COMPOSE_PROJECT_NAME kvs-mysite
 assert_env "$ENV_FILE" SITE_PREFIX_LEGACY ''
 prefix=$(env_value "$ENV_FILE" SITE_PREFIX)
 for resource in "${prefix}-php" "${prefix}_mariadb-data"; do
-    grep -Fi 'default' "$WORK_DIR/.env.example" | grep -Fq "$resource" ||
+    grep -Fi 'default' "$WORK_DIR/.env.example" | grep -F "$resource" >/dev/null ||
         fail "the documented default for mysite.test should name $resource"
 done
 echo "ok 1 - a fresh headless install gets the generated kvs-<domain> prefix"
@@ -159,7 +159,7 @@ echo "ok 2 - a headless re-run keeps the saved legacy prefix, self-signed SSL an
 run_case installed-interactive interactive '\n\n\n\n\n\n' make_installed_env
 assert_env "$ENV_FILE" SITE_PREFIX kvs
 assert_env "$ENV_FILE" COMPOSE_PROJECT_NAME kvs
-if sed 's/\x1b\[[0-9;]*m//g' "$CASE_DIR/output.log" | grep -Fq 'Select [1-3] (default: 1)'; then
+if sed 's/\x1b\[[0-9;]*m//g' "$CASE_DIR/output.log" | grep -F 'Select [1-3] (default: 1)' >/dev/null; then
     fail "${CASE}: the prefix question was asked again for a saved legacy prefix"
 fi
 echo "ok 3 - an interactive re-run does not offer to rename a saved legacy prefix"

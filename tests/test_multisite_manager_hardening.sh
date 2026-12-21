@@ -754,7 +754,7 @@ expected_start='compose stop cron|compose up -d mariadb|compose --profile setup 
     "$start_log")" -eq 2 ] ||
     fail "an unchanged site start did not force Caddy upstream reprovisioning"
 if grep -F 'exec kvs-caddy caddy reload' "$start_log" |
-    grep -Fvq 'caddy reload --force --config'; then
+    grep -Fv 'caddy reload --force --config' >/dev/null; then
     fail "a successful site start used an unforced Caddy reload"
 fi
 # The Docker mock records the literal in-container shell program.
@@ -826,7 +826,7 @@ interrupted_lines=$(grep -n -F -x -e 'Admin login: admin' \
 [ "$interrupted_lines" = 'Admin login: admin|One-time admin password: deterministic-test-password|kvs-init killed after the admin step' ] ||
     fail "the password an interrupted initialization applied was not shown before kvs-init ran: ${interrupted_lines}"
 sed 's/\x1b\[[0-9;]*m//g' "$interrupted_output" |
-    grep -Fxq '[WARN] Initialization failed. Keep the password above: it is the admin password unless the next start prints a new one.' ||
+    grep -Fx '[WARN] Initialization failed. Keep the password above: it is the admin password unless the next start prints a new one.' >/dev/null ||
     fail "a failed initialization did not say which admin password is in effect"
 # A failed initialization that had no password to show does not mention one.
 interrupted_kept="${TEST_DIR}/valid/interrupted-kept.log"
@@ -2004,7 +2004,7 @@ w3_fixture() {
     w3_name=$1
     create_fixture "$w3_name"
     w3_dir="${TEST_DIR}/${w3_name}/docker/kvs-archive"
-    rm -f "${w3_dir}/"*
+    rm -f "${w3_dir:?}/"*
 }
 # w3_run [VAR=value]...: add w3.example in the current fixture.
 w3_run() {

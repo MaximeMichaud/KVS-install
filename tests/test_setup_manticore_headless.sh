@@ -81,7 +81,7 @@ run_case "interactive run reads the answer" true "" "" $'1\n'
 run_case "interactive run defaults to skip on an empty answer" false "" "" $'\n'
 
 # Development mode must not overwrite an explicit enable or a saved choice.
-if sed -n '/^if.*DEV_MODE.*true.*then/,/^fi/p' "$ROOT_DIR/docker/setup.sh" | grep -q 'export MANTICORE_CHOICE=2'; then
+if sed -n '/^if.*DEV_MODE.*true.*then/,/^fi/p' "$ROOT_DIR/docker/setup.sh" | grep 'export MANTICORE_CHOICE=2' >/dev/null; then
     fail "development mode overrides the search choice"
 fi
 

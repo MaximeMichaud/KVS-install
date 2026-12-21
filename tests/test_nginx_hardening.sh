@@ -84,34 +84,34 @@ assert_kvs_internal_directories_denied_before_php() {
     # panel and its plugins are not: the deny of assets must leave them out.
     for directory in data logs smarty stamp template tools; do
         printf '/admin/%s/system/leak.js\n' "$directory" |
-            grep -Pq "$KVS_INTERNAL_PRE_REGEX" ||
+            grep -P "$KVS_INTERNAL_PRE_REGEX" >/dev/null ||
             fail "the server-only deny does not cover /admin/${directory}/ in ${file}"
     done
-    printf '/tmp/leak.mp4\n' | grep -Pq "$KVS_INTERNAL_PRE_REGEX" ||
+    printf '/tmp/leak.mp4\n' | grep -P "$KVS_INTERNAL_PRE_REGEX" >/dev/null ||
         fail "the server-only deny does not cover /tmp/ in ${file}"
     # The archive's installation files, which a failed import keeps under
     # _INSTALL/, with any extension: the database dump, an asset the asset
     # regular expressions would serve, a script the PHP handler would run.
     for path in install_db.sql install_permissions.sh nginx_config.txt leak.css proof.php; do
-        printf '/_INSTALL/%s\n' "$path" | grep -Pq "$KVS_INTERNAL_PRE_REGEX" ||
+        printf '/_INSTALL/%s\n' "$path" | grep -P "$KVS_INTERNAL_PRE_REGEX" >/dev/null ||
             fail "the server-only deny does not cover /_INSTALL/${path} in ${file}"
     done
     for path in /admin/index.php /admin/plugins/p/admin.js /admin/plugins/p/admin.php /admin/include/uploader.php; do
-        printf '%s\n' "$path" | grep -Pq "$KVS_INTERNAL_PRE_REGEX" &&
+        printf '%s\n' "$path" | grep -P "$KVS_INTERNAL_PRE_REGEX" >/dev/null &&
             fail "the server-only deny wrongly covers ${path} in ${file}"
     done
     # admin/plugins scripts and the rest of admin/include are denied after the
     # asset regexes; the two upload scripts and the admin panel are not.
     for path in /admin/plugins/p/admin.php /admin/include/setup_db.php /admin/include/cron.php; do
-        printf '%s\n' "$path" | grep -Pq "$KVS_INTERNAL_POST_REGEX" ||
+        printf '%s\n' "$path" | grep -P "$KVS_INTERNAL_POST_REGEX" >/dev/null ||
             fail "the admin deny leaves ${path} reachable in ${file}"
     done
     for script in uploader get_upload_status; do
         printf '/admin/include/%s.php\n' "$script" |
-            grep -Pq "$KVS_INTERNAL_POST_REGEX" &&
+            grep -P "$KVS_INTERNAL_POST_REGEX" >/dev/null &&
             fail "the admin deny blocks the upload script ${script}.php in ${file}"
     done
-    printf '/admin/index.php\n' | grep -Pq "$KVS_INTERNAL_POST_REGEX" &&
+    printf '/admin/index.php\n' | grep -P "$KVS_INTERNAL_POST_REGEX" >/dev/null &&
         fail "the admin deny blocks the admin panel itself in ${file}"
     grep -q 'location ^~ /admin/include/' "$file" &&
         fail "a ^~ prefix location hides the admin uploader scripts from the PHP handler in ${file}"
@@ -147,12 +147,12 @@ assert_contents_php_denied_before_php() {
         fail "PHP under /contents/ is denied after the PHP handler in ${file}"
     for path in /contents/other/evil.php /contents/other/up.phar /contents/other/up.phar/x.php \
         /contents/videos_sources/1/EVIL.PHP; do
-        printf '%s\n' "$path" | grep -Piq "$KVS_CONTENTS_PHP_REGEX" ||
+        printf '%s\n' "$path" | grep -Pi "$KVS_CONTENTS_PHP_REGEX" >/dev/null ||
             fail "the contents rule of ${file} leaves ${path} to the PHP handler"
     done
     for path in /contents/videos_screenshots/1/1.jpg /contents/albums/sources/1/photo.php.jpg \
         /contents/other/pharmacy.mp4 /index.php /admin/index.php; do
-        printf '%s\n' "$path" | grep -Piq "$KVS_CONTENTS_PHP_REGEX" &&
+        printf '%s\n' "$path" | grep -Pi "$KVS_CONTENTS_PHP_REGEX" >/dev/null &&
             fail "the contents rule of ${file} denies ${path}"
     done
     return 0
@@ -345,14 +345,14 @@ mkdir -p "${TEST_DIR}/fixtures/cn-only"
     -subj /CN=example.com -addext 'basicConstraints=critical,CA:FALSE' >/dev/null 2>&1
 for fixture in ca-true cert-sign ca-issued; do
     "$REAL_OPENSSL" x509 -in "${TEST_DIR}/fixtures/${fixture}/cert.pem" -noout -purpose |
-        grep -Fxq 'SSL server CA : Yes' || fail "the ${fixture} fixture cannot sign certificates"
+        grep -Fx 'SSL server CA : Yes' >/dev/null || fail "the ${fixture} fixture cannot sign certificates"
 done
 for fixture in pair-a pair-b cn-only bare; do
     "$REAL_OPENSSL" x509 -in "${TEST_DIR}/fixtures/${fixture}/cert.pem" -noout -purpose |
-        grep -Fxq 'SSL server CA : No' || fail "the ${fixture} fixture can sign certificates"
+        grep -Fx 'SSL server CA : No' >/dev/null || fail "the ${fixture} fixture can sign certificates"
 done
 "$REAL_OPENSSL" x509 -in "${TEST_DIR}/fixtures/bare/cert.pem" -noout -ext basicConstraints 2>/dev/null |
-    grep -q . && fail 'the bare fixture has basicConstraints'
+    grep . >/dev/null && fail 'the bare fixture has basicConstraints'
 export REAL_OPENSSL
 export TEST_GENERATED_KEY="${TEST_DIR}/fixtures/pair-b/key.pem"
 export TEST_GENERATED_CERT="${TEST_DIR}/fixtures/pair-b/cert.pem"
@@ -525,7 +525,7 @@ run_certificate_case() {
             [ "$("$REAL_OPENSSL" x509 -in "${ssl_dir}/cert.pem" -noout -ext basicConstraints | sed '1d' | tr -d ' ')" = CA:FALSE ] ||
                 fail "${name}: the replacement does not say CA:FALSE"
             "$REAL_OPENSSL" x509 -in "${ssl_dir}/cert.pem" -noout -purpose |
-                grep -Fxq 'SSL server CA : No' ||
+                grep -Fx 'SSL server CA : No' >/dev/null ||
                 fail "${name}: the replacement may sign certificates"
             replaced_certs=("${ssl_dir}"/cert.pem.replaced-*)
             replaced_keys=("${ssl_dir}"/key.pem.replaced-*)

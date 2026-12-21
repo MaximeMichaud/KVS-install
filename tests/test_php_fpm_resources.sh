@@ -12,7 +12,7 @@ reset_case() {
     unset PHP_FPM_MEMORY_PERCENT PHP_FPM_PROCESS_MEMORY_MB PHP_FPM_MAX_CHILDREN \
         PHP_FPM_START_SERVERS PHP_FPM_MIN_SPARE_SERVERS PHP_FPM_MAX_SPARE_SERVERS \
         PHP_FPM_MAX_CHILDREN_CAP
-    rm -rf "$WORK/root"
+    rm -rf "${WORK:?}/root"
     fixture="$WORK/root"
     mkdir -p "$fixture/proc/self" "$fixture/usr/local/etc/php-fpm.d" "$fixture/sys/fs/cgroup"
     printf 'MemTotal: 16777216 kB\nMemAvailable: 1024 kB\n' > "$fixture/proc/meminfo"

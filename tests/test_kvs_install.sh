@@ -578,7 +578,7 @@ test_nginx_files_come_from_the_checkout_or_the_branch() {
   # Both ways install_acme.sh turns the site on go through that check.
   assert_equal "2" "$(declare -f install_acme.sh | grep -c enable_site_vhost)" \
     "install_acme.sh must enable the site through enable_site_vhost" || return 1
-  ! declare -f install_acme.sh | grep -q 'conf.disabled' ||
+  ! declare -f install_acme.sh | grep 'conf.disabled' >/dev/null ||
     fail "install_acme.sh still moves the vhost itself" || return 1
   # The README says which nginx files KVS_INSTALL_BRANCH chooses.
   grep -q '^| .KVS_INSTALL_BRANCH. .*nginx files' <<<"$(tr -d '\r' <"$REPO_DIR/README.md")" ||
@@ -1342,7 +1342,7 @@ EOF
     '# * * * * * cd /var/www/commented.example/admin/include' \
     "a commented www-data job was not preserved" || return 1
   assert_file_contains "$www_data_state" "/usr/bin/php7.4 cron.php" "migrated cron lost its original PHP binary" || return 1
-  if grep -v '^[[:space:]]*#' "$www_data_state" | grep -Fq "/usr/bin/php7.3 cron.php"; then
+  if grep -v '^[[:space:]]*#' "$www_data_state" | grep -F "/usr/bin/php7.3 cron.php" >/dev/null; then
     fail "a root duplicate replaced the existing www-data job"
     return 1
   fi

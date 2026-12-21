@@ -262,7 +262,7 @@ test_the_time_left_counts_the_entries_still_to_check() {
     left=$(left_seconds "$TEST_DIR/entries.raw")
     [ -n "$left" ] && [ "$left" -ge 35 ] && [ "$left" -le 90 ] ||
         fail "the time left must follow the 5,300 entries still to check at about 100 a second, not the last file: ${left:-none}: $(last_block "$TEST_DIR/entries.raw")"
-    last_block "$TEST_DIR/entries.raw" | grep -q '^  Checked: 700 of 6,000 entries (11%)$' ||
+    last_block "$TEST_DIR/entries.raw" | grep '^  Checked: 700 of 6,000 entries (11%)$' >/dev/null ||
         fail "the entries checked must show against the whole the scan found: $(last_block "$TEST_DIR/entries.raw")"
     echo 'PASS: the time left counts the entries still to check'
 }
@@ -329,7 +329,7 @@ test_the_time_left_follows_the_recent_pace() {
     # 16,600 entries left: 166 s at the last 100 a second, 35 s at the
     # average since the start.
     [ "$left" -ge 110 ] && [ "$left" -le 250 ] || fail "the time left must follow the last pace, got $left s: $(last_block "$TEST_DIR/pace.raw")"
-    last_block "$TEST_DIR/pace.raw" | grep -q 'left (pace of the last 2 s)$' || fail "the window must be named: $(last_block "$TEST_DIR/pace.raw")"
+    last_block "$TEST_DIR/pace.raw" | grep 'left (pace of the last 2 s)$' >/dev/null || fail "the window must be named: $(last_block "$TEST_DIR/pace.raw")"
     echo 'PASS: the time left follows the recent pace'
 }
 

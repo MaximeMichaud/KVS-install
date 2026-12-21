@@ -154,7 +154,7 @@ done
 if [ "$baseline" -gt "$init" ] || [ "$init" -gt "$cron" ] || [ "$cron" -gt "$look_at" ]; then
     fail "the count must precede the init and the look must follow the start of cron ($baseline $init $cron $look_at)"
 fi
-grep -B 1 'IMPORT_WRITEBACK_DYING=$(import_writeback_dying)' "$SETUP" | grep -Fq 'if [ "$IMPORT_MODE" = true ]' ||
+grep -B 1 'IMPORT_WRITEBACK_DYING=$(import_writeback_dying)' "$SETUP" | grep -F 'if [ "$IMPORT_MODE" = true ]' >/dev/null ||
     fail 'the count is for an import only'
 grep -Fq 'if [ "$IMPORT_MODE" = true ] && declare -F import_writeback_check >/dev/null; then' "$SETUP" ||
     fail 'the look is for an import only'

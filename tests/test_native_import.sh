@@ -113,7 +113,7 @@ native_import_prepare "$TEST_DIR/fixture.mariadb.tar.gz" ktvs_ 7.0.2 /srv/legacy
     "$TEST_DIR/init/slash" unit-marker new-site.example 4 >/dev/null
 grep -Fxq "UPDATE \`ktvs_admin_servers\` SET path = CONCAT('/var/www/kvs', SUBSTRING(path, CHAR_LENGTH('/srv/legacy') + 1)) WHERE path = '/srv/legacy' OR path LIKE '/srv/legacy/%';" \
     "$TEST_DIR/init/slash/finalize.sql" || fail "a trailing slash in project_path must not stop the server path rewrite: $(grep UPDATE "$TEST_DIR/init/slash/finalize.sql")"
-tail -n 1 "$TEST_DIR/init/good/finalize.sql" | grep -Fq "'KVS_INSTALL_IMPORT', 'unit-marker'" || fail 'completion marker must be last'
+tail -n 1 "$TEST_DIR/init/good/finalize.sql" | grep -F "'KVS_INSTALL_IMPORT', 'unit-marker'" >/dev/null || fail 'completion marker must be last'
 if prepare_fixture good >/dev/null 2>&1; then fail 'existing staging was overwritten'; fi
 SIMULATE_FULL_STAGE=yes
 reject_fixture full_stage
@@ -140,7 +140,7 @@ sed -i 's/^) ENGINE=InnoDB;$/) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=
 hash_fixture
 pack_fixture
 prepare_fixture row_format >/dev/null
-tail -n 1 "$TEST_DIR/init/row_format/data/new-site.example/ktvs_videos.sql" | grep -Fxq ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;' ||
+tail -n 1 "$TEST_DIR/init/row_format/data/new-site.example/ktvs_videos.sql" | grep -Fx ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;' >/dev/null ||
     fail 'an InnoDB table kept ROW_FORMAT=FIXED'
 
 fixture
@@ -406,7 +406,7 @@ run_hook > "$TEST_DIR/success.log"
 assert_arg 1 "--dir=$TEST_DIR/init/good/data"
 assert_arg 1 --parallel=4
 grep -Fq 'CREATE TABLE `ktvs_videos`' "$HOOK_STATE/precreation.executed" || fail 'table definitions were not precreated'
-tail -n 1 "$HOOK_STATE/finalization.executed" | grep -Fq "'KVS_INSTALL_IMPORT', 'unit-marker'" || fail 'successful hook did not finalize'
+tail -n 1 "$HOOK_STATE/finalization.executed" | grep -F "'KVS_INSTALL_IMPORT', 'unit-marker'" >/dev/null || fail 'successful hook did not finalize'
 [ "$(head -n 1 "$HOOK_STATE/events")" = precreate ] || fail 'loader ran before schema creation'
 [ "$(tail -n 1 "$HOOK_STATE/events")" = finalize ] || fail 'completion marker was not the final operation'
 [ "$(cat "$HOOK_STATE/sql-mode")" = STRICT_TRANS_TABLES ] || fail 'success changed persistent SQL mode'

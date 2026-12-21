@@ -193,7 +193,7 @@ chmod +x "$TEST_DIR/gnu-tar/tar"
 tars=(gnu plain)
 busybox=""
 for candidate in "$(command -v busybox 2>/dev/null || true)" /usr/lib/initramfs-tools/bin/busybox /usr/lib/initcpio/busybox; do
-    if [ -n "$candidate" ] && [ -x "$candidate" ] && "$candidate" tar --help 2>&1 | grep -q -- '--exclude'; then
+    if [ -n "$candidate" ] && [ -x "$candidate" ] && "$candidate" tar --help 2>&1 | grep -- '--exclude' >/dev/null; then
         busybox=$candidate
         mkdir -p "$TEST_DIR/busybox-tar"
         ln -s "$busybox" "$TEST_DIR/busybox-tar/tar"
@@ -238,7 +238,7 @@ for remote_tar_kind in "${tars[@]}"; do
     if [ "$remote_tar_kind" = gnu ]; then
         grep -Fq -- "--no-wildcards --exclude=./.c[1] -chf - ." "$TEST_DIR/gnu-tar.log" || fail "GNU tar must get a name as it is, under --no-wildcards"
         grep -Fq -- "--wildcards --exclude=./.st\*r/* -chf - ." "$TEST_DIR/gnu-tar.log" || fail "GNU tar must get the entries of a directory under --wildcards"
-        ! grep -- ' -chf - \.$' "$TEST_DIR/gnu-tar.log" | grep -v -- '-wildcards --exclude=' | grep -q . || fail "GNU tar was run without its matching options"
+        ! grep -- ' -chf - \.$' "$TEST_DIR/gnu-tar.log" | grep -v -- '-wildcards --exclude=' | grep . >/dev/null || fail "GNU tar was run without its matching options"
     fi
 done
 

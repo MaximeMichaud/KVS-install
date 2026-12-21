@@ -317,7 +317,7 @@ for compose_file in "${ROOT_DIR}/docker/docker-compose.yml" \
             expected="${expected}:ro"
         fi
         awk -v name="  ${service}:" '$0 == name { found = 1; next } found && /^  [^ ]/ { exit } found' \
-            "$compose_file" | sed 's/^ *//' | grep -Fxq -- "$expected" ||
+            "$compose_file" | sed 's/^ *//' | grep -Fx -- "$expected" >/dev/null ||
             fail "${compose_file}: ${service} must mount ${expected#- }"
     done
 done

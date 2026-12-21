@@ -702,7 +702,7 @@ kvs_resolve() {
     local out nl=$'\n'
 
     KVS_RESOLVED=""
-    out=$(readlink -f -- "$1" < /dev/null 2> /dev/null && printf x) || return 1
+    out=$( { readlink -f -- "$1" 2> /dev/null && printf x; } < /dev/null) || return 1
     out=${out%x}
     out=${out%"$nl"}
     [ -n "$out" ] || return 1
@@ -716,7 +716,7 @@ kvs_link_text() {
     local out nl=$'\n'
 
     KVS_LINK_TEXT=""
-    out=$(readlink -- "$1" < /dev/null 2> /dev/null && printf x) || return 1
+    out=$( { readlink -- "$1" 2> /dev/null && printf x; } < /dev/null) || return 1
     out=${out%x}
     KVS_LINK_TEXT=${out%"$nl"}
     return 0

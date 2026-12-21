@@ -498,7 +498,7 @@ ensure_new_site_project_free() {
 }
 
 check_caddy_running() {
-    if ! manager_docker ps --format '{{.Names}}' | grep -Fxq "kvs-caddy"; then
+    if ! manager_docker ps --format '{{.Names}}' | grep -Fx "kvs-caddy" >/dev/null; then
         log_error "Caddy is not running. Start it first:"
         echo "  cd ${SCRIPT_DIR} && ./site-manager.sh caddy-start"
         exit 1
@@ -1068,7 +1068,7 @@ remove_primary_site() {
     lock_site_directory "$SITES_DIR/$domain" || return 1
     lock_routes || return 1
 
-    if manager_docker ps --format '{{.Names}}' 2>/dev/null | grep -Fxq "kvs-caddy"; then
+    if manager_docker ps --format '{{.Names}}' 2>/dev/null | grep -Fx "kvs-caddy" >/dev/null; then
         log_error "Stop Caddy before removing the primary route"
         return 1
     fi
@@ -2150,7 +2150,7 @@ list_sites() {
             fi
 
             # Check if running
-            if manager_docker ps --format '{{.Names}}' | grep -Fxq "${site_prefix}-nginx"; then
+            if manager_docker ps --format '{{.Names}}' | grep -Fx "${site_prefix}-nginx" >/dev/null; then
                 echo -e "  ${GREEN}●${NC} ${domain} (running)"
             else
                 echo -e "  ${RED}○${NC} ${domain} (stopped)"
@@ -2169,7 +2169,7 @@ show_status() {
     echo ""
 
     # Caddy status
-    if manager_docker ps --format '{{.Names}}' | grep -Fxq "kvs-caddy"; then
+    if manager_docker ps --format '{{.Names}}' | grep -Fx "kvs-caddy" >/dev/null; then
         echo -e "Caddy Proxy: ${GREEN}running${NC}"
     else
         echo -e "Caddy Proxy: ${RED}stopped${NC}"

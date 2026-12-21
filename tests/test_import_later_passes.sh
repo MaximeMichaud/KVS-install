@@ -108,7 +108,7 @@ marker="$TEST_DIR/import/example.test.source"
     grep -Fxq -- --no-size "$TEST_DIR/ssh-args" || fail "skip must ask the exporter not to measure: $(tr '\n' ' ' < "$TEST_DIR/ssh-args")"
     if grep -Fxq -- --size-timeout "$TEST_DIR/ssh-args"; then fail 'skip must not pass a budget'; fi
     import_remote_detect "$TEST_DIR/exporter" /var/www/site "$TEST_DIR/report" 300
-    grep -A1 -Fx -- --size-timeout "$TEST_DIR/ssh-args" | grep -Fxq 300 || fail 'a budget must reach the exporter'
+    grep -A1 -Fx -- --size-timeout "$TEST_DIR/ssh-args" | grep -Fx 300 >/dev/null || fail 'a budget must reach the exporter'
     if grep -Fxq -- --no-size "$TEST_DIR/ssh-args"; then fail 'a budget must not skip the measure'; fi
 )
 pass 'the exporter is asked to skip the size measure, or given the budget'
@@ -427,7 +427,7 @@ pass 'IMPORT_FILES_ONLY is yes or no, with the old server only, and documented'
 # The pass ends before anything that writes .env, picks images, stops
 # containers or deletes a volume: right after the domain is known.
 branch=$(setup_line first '^    import_files_only$')
-sed -n "$((branch - 1))p;$((branch + 1))p" "$SETUP" | tr '\n' ' ' | grep -Fq 'if [ "$IMPORT_FILES_ONLY" = yes ]; then     exit 0' ||
+sed -n "$((branch - 1))p;$((branch + 1))p" "$SETUP" | tr '\n' ' ' | grep -F 'if [ "$IMPORT_FILES_ONLY" = yes ]; then     exit 0' >/dev/null ||
     fail 'the pass of the files alone must exit right after it'
 for later in '^retirement_load initial \|\| exit 1$' '^retirement_prepare_identity \|\| exit 1$' '^select_import_source$' '^import_require_empty_volume$' \
     '^stop_for_configured_ports \|\| exit 1$' '^import_fetch_source$' '^import_stage_dump$'; do

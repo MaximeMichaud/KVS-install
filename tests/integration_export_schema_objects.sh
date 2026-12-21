@@ -169,7 +169,7 @@ SQL
 
 export_dump "$source_container" kvs "$site_password" "$test_dir/routines.sql.gz" ||
     { cat "$test_dir/routines.sql.gz.err" >&2; fail "the export of a database with routines and events failed"; }
-gzip -dc "$test_dir/routines.sql.gz" | grep -q '^ALTER DATABASE `oldsite`' ||
+gzip -dc "$test_dir/routines.sql.gz" | grep '^ALTER DATABASE `oldsite`' >/dev/null ||
     fail "the dump must name the old database around its routines, as the dump tool writes it"
 replay "$test_dir/routines.sql.gz" "$prefix-target"
 target=$prefix-target

@@ -180,10 +180,10 @@ if [ "$NGINX_IMPORT_TEST_MODE" = source ]; then
         --memory 64m --pids-limit 32 -v "$TEST_DIR:/fixture:ro" \
         --entrypoint php-fpm "$PHP_TEST_IMAGE" -n -F -y /fixture/php-fpm.conf >/dev/null
     for ((attempt = 0; attempt < 40; attempt++)); do
-        if docker logs "$php_container" 2>&1 | grep -q 'ready to handle connections'; then break; fi
+        if docker logs "$php_container" 2>&1 | grep 'ready to handle connections' >/dev/null; then break; fi
         sleep 0.1
     done
-    docker logs "$php_container" 2>&1 | grep -q 'ready to handle connections' || fail 'PHP-FPM did not start'
+    docker logs "$php_container" 2>&1 | grep 'ready to handle connections' >/dev/null || fail 'PHP-FPM did not start'
 fi
 checks=0
 assert_http() {

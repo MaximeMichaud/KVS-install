@@ -176,7 +176,7 @@ call_line=$(grep -n '^if ! setup_request_manticore_rebuild; then$' "$SETUP" | cu
 start_line=$(grep -n '^if setup_start_runtime_services; then$' "$SETUP" | cut -d: -f1)
 [ -n "$call_line" ] && [ -n "$start_line" ] && [ "$call_line" -lt "$start_line" ] ||
     fail "setup must request the rebuild before it starts the runtime services"
-sed -n "$((call_line + 1)),$((call_line + 4))p" "$SETUP" | grep -Fxq '    exit 1' ||
+sed -n "$((call_line + 1)),$((call_line + 4))p" "$SETUP" | grep -Fx '    exit 1' >/dev/null ||
     fail "setup must stop when the rebuild cannot be requested"
 echo "PASS: a request that fails stops the setup and keeps the note"
 

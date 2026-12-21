@@ -226,7 +226,7 @@ grep -Fxq 'manticore --all' "$INDEXER_LOG" ||
     fail "the initial indexer did not execute with the manticore identity"
 grep -Fxq 'password=test-password' "$MARIADB_LOG" ||
     fail "the MariaDB readiness check did not authenticate through MYSQL_PWD"
-if grep '^argument=' "$MARIADB_LOG" | grep -Fq 'test-password'; then
+if grep '^argument=' "$MARIADB_LOG" | grep -F 'test-password' >/dev/null; then
     fail "the MariaDB password was exposed through process arguments"
 fi
 

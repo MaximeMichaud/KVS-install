@@ -33,7 +33,7 @@ done
 # kvsctl file, "adopted" the record of kvsctl adopt (the stack still builds
 # its images), "release" the release override that clears every build.
 workdir() {
-    rm -rf "$WORK/root"
+    rm -rf "${WORK:?}/root"
     mkdir -p "$WORK/root/docker"
     case "$1" in
         adopted|release)

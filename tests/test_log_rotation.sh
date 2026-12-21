@@ -563,7 +563,7 @@ test_generations_are_bounded() {
         fail "NGINX_LOG_KEEP=3 did not leave exactly three generations"
     for generation in 1 2 3; do
         gzip -dc "${logs}/example.com.access.log.${generation}.gz" |
-            grep -Fqx "round $((4 - generation))" ||
+            grep -Fx "round $((4 - generation))" >/dev/null ||
             fail "the kept generations are not the three newest, newest first"
     done
 }

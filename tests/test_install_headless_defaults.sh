@@ -278,7 +278,7 @@ SH
   for layout in symlinks relative hardlinks leaf ca; do
     for ISSUE_STATUS in 0 2; do
       export ISSUE_STATUS
-      rm -f "$work/deployed" "$live/"{key,cert}.pem "$cache"/*
+      rm -f "$work/deployed" "$live/"{key,cert}.pem "${cache:?}"/*
       cp "$work/key" "$cache/$DOMAIN.key"
       cp "$work/chain" "$cache/fullchain.cer"
       cp "$work/chain" "$cache/$DOMAIN.cer"
@@ -529,7 +529,7 @@ SH
     rm "$work/other-down"
     assert_equal "0:public:nginx force-reload"$'\n'"other reload"$'\n'"nginx force-reload" "$status:$CERTIFICATE_MODE:$(<"$work/services")" \
       "failed added reload command ($ISSUE_STATUS)" || return 1
-    grep -F WARNING "$work/log" | grep -Fq "other" && [[ ! -e "$work/selfsigned" ]] ||
+    grep -F WARNING "$work/log" | grep -F "other" >/dev/null && [[ ! -e "$work/selfsigned" ]] ||
       fail "a failed added reload command was not reported, or fell back ($ISSUE_STATUS): $(<"$work/log")" || return 1
     # The same with nginx itself failing: a failed deployment, no fallback.
     record --reloadcmd "$own && service other reload"
@@ -547,7 +547,7 @@ SH
     CERTIFICATE_MODE=""
     run
     assert_equal "0:public" "$status:$CERTIFICATE_MODE" "added destination removed, cached pair served ($ISSUE_STATUS)" || return 1
-    grep -F WARNING "$work/log" | grep -Fq "$work/removed/cert.pem" && [[ ! -e "$work/selfsigned" ]] ||
+    grep -F WARNING "$work/log" | grep -F "$work/removed/cert.pem" >/dev/null && [[ ! -e "$work/selfsigned" ]] ||
       fail "a removed added destination was not reported, or fell back ($ISSUE_STATUS)" || return 1
 
     for served in cached key.pem cert.pem; do
@@ -618,8 +618,8 @@ SH
     -e "s|^Le_RealFullChainPath=.*|Le_RealFullChainPath='$work/other service/chain.pem'|" "$conf"
   run
   assert_equal 0 "$status" "run over other key and chain destinations" || return 1
-  grep -F "$work/other service/key.pem" "$work/log" | grep -Fq "$live/key.pem" &&
-    grep -F "$work/other service/chain.pem" "$work/log" | grep -Fq "$live/cert.pem" ||
+  grep -F "$work/other service/key.pem" "$work/log" | grep -F "$live/key.pem" >/dev/null &&
+    grep -F "$work/other service/chain.pem" "$work/log" | grep -F "$live/cert.pem" >/dev/null ||
     fail "replaced destinations were not named: $(<"$work/log")" || return 1
   grep -Fxq "Le_RealKeyPath='$live/key.pem'" "$conf" || fail "the site key destination was not saved" || return 1
   run

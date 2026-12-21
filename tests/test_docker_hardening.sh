@@ -569,7 +569,7 @@ EOF
         fail "rewrite extraction failure was reported as success"
     fi
     [ ! -e "$includes_dir/kvs-rewrites.conf" ] || fail "failed extraction left a destination file"
-    if find "$includes_dir" -type f -name '.kvs-rewrites.conf.*' | grep -q .; then
+    if find "$includes_dir" -type f -name '.kvs-rewrites.conf.*' | grep . >/dev/null; then
         fail "failed extraction left a temporary rewrite file"
     fi
 
@@ -996,7 +996,7 @@ test_nginx_rewrites_come_from_this_run_only() {
     fi
     assert_file_contains "$include" "/current.php"
     assert_file_contains "$case_dir/output.log" "is not the file setup.sh wrote for this run"
-    if find "$includes_dir" -type f -name '.kvs-rewrites.conf.*' | grep -q .; then
+    if find "$includes_dir" -type f -name '.kvs-rewrites.conf.*' | grep . >/dev/null; then
         fail "a refused copy left a temporary rewrite file"
     fi
     pass "the nginx rewrites come from this run only"
@@ -2463,7 +2463,7 @@ STUB
     local failure_file failure_name failure_text
     for failure_name in kvs-build-failed kvs-rebuild-failed; do
         failure_text="2026-10-06T10:00:00Z ${failure_name} recorded"
-        rm -f "$case_dir/run/"*
+        rm -f "${case_dir:?}/run/"*
         echo "$failure_text" > "$case_dir/run/$failure_name"
         if PATH="$case_dir/probe-bin:$PATH" sh -c "$probe" > "$case_dir/probe.out" 2>&1; then
             fail "the Manticore probe passes while $failure_name is recorded"
@@ -2487,7 +2487,7 @@ STUB
         /\\$/ { sub(/\\$/, "", line); next }
         { print line; line = "" }
     ' "$REPO_ROOT/docker/manticore/Dockerfile" |
-        grep -Eq '^RUN .*apt-get install[^&;|]*[[:space:]]mariadb-client([[:space:]]|$)' ||
+        grep -E '^RUN .*apt-get install[^&;|]*[[:space:]]mariadb-client([[:space:]]|$)' >/dev/null ||
         fail "the Manticore image no longer installs the MariaDB client"
 
     # The first Manticore run, and a start asked to rebuild from a changed
@@ -2623,16 +2623,16 @@ test_remote_entries_are_shown_and_their_patterns_reach_the_transfer() {
         out=$(import_remote_show_entries "$report") || exit 1
         [ "$(printf '%s\n' "$out" | sed -n '2p' | awk '{print $1, $2, $3, $4}')" = "2.0 TB contents/videos copied" ] || exit 2
         [ "$(printf '%s\n' "$out" | sed -n '3p' | awk '{print $1, $2, $3, $4, $5}')" = "781.2 GB contents/nfs left behind" ] || exit 3
-        printf '%s\n' "$out" | grep -q 'contents/nfs .*left behind (on a network filesystem (nfs4), a storage server most likely)' || exit 4
-        printf '%s\n' "$out" | grep -q '200.0 GB *backup *copied (not part of KVS)' || exit 5
-        printf '%s\n' "$out" | grep -q '11.7 GB *tmp *left behind (temporary files or compiled templates, KVS rebuilds them)' || exit 6
-        printf '%s\n' "$out" | grep -q '^ *? *lib *copied (not part of KVS)' || exit 7
-        printf '%s\n' "$out" | grep -q '3.4 GB *admin/logs/debug_sql_post.txt *left behind (query log of the KVS debug switch, the new server starts without it)' || exit 19
+        printf '%s\n' "$out" | grep 'contents/nfs .*left behind (on a network filesystem (nfs4), a storage server most likely)' >/dev/null || exit 4
+        printf '%s\n' "$out" | grep '200.0 GB *backup *copied (not part of KVS)' >/dev/null || exit 5
+        printf '%s\n' "$out" | grep '11.7 GB *tmp *left behind (temporary files or compiled templates, KVS rebuilds them)' >/dev/null || exit 6
+        printf '%s\n' "$out" | grep '^ *? *lib *copied (not part of KVS)' >/dev/null || exit 7
+        printf '%s\n' "$out" | grep '3.4 GB *admin/logs/debug_sql_post.txt *left behind (query log of the KVS debug switch, the new server starts without it)' >/dev/null || exit 19
         [ "$(printf '%s\n' "$out" | tail -n 1 | awk '{print $2}')" = "lib" ] || exit 8
         out=$(import_remote_show_servers "$report") || exit 9
-        printf '%s\n' "$out" | grep -q '^ *Local Videos: /var/www/site/contents/videos, inside the site, moves with it$' || exit 10
-        printf '%s\n' "$out" | grep -q 'Disk 2: /mnt/disk2/videos, OUTSIDE the site directory: not transferred, and its path is not rewritten' || exit 11
-        printf '%s\n' "$out" | grep -q '^ *CDN: remote (https://cdn.example.com/), stays where it is$' || exit 12
+        printf '%s\n' "$out" | grep '^ *Local Videos: /var/www/site/contents/videos, inside the site, moves with it$' >/dev/null || exit 10
+        printf '%s\n' "$out" | grep 'Disk 2: /mnt/disk2/videos, OUTSIDE the site directory: not transferred, and its path is not rewritten' >/dev/null || exit 11
+        printf '%s\n' "$out" | grep '^ *CDN: remote (https://cdn.example.com/), stays where it is$' >/dev/null || exit 12
         import_remote_load_excludes "$report"
         [ "${#IMPORT_EXCLUDE_PATTERNS[@]}" -eq 4 ] || exit 13
         [ "${IMPORT_EXCLUDE_PATTERNS[0]}" = '/tmp/*' ] && [ "${IMPORT_EXCLUDE_PATTERNS[2]}" = '/contents/nfs' ] &&
