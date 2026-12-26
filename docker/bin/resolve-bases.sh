@@ -93,16 +93,18 @@ BUILD_BASES=(
 # release pins them too, so they are resolved here as well. mariadb carries
 # one line per series setup.sh offers (MARIADB_LTS_VERSIONS), each on the
 # newest patch tag of its series: a stack keeps its series across releases,
-# so a series missing here is a stack no release can upgrade.
+# so a series missing here is a stack no release can upgrade. acme stays on
+# 3.1.7: from 3.1.8 on, acme.sh refuses the ec-256 key setup.sh and
+# reconfigure.sh ask for, so that bump has to come with their key type.
 RUNTIME_IMAGES=(
     "caddy	-	caddy:2-alpine"
-    "mariadb	11.4	mariadb:11.4.13"
-    "mariadb	11.8	mariadb:11.8.9"
-    "mariadb	12.3	mariadb:12.3.3"
-    "memcached	-	memcached:1.6.45-alpine"
+    "mariadb	11.4	mariadb:11.4.14"
+    "mariadb	11.8	mariadb:11.8.10"
+    "mariadb	12.3	mariadb:12.3.4"
+    "memcached	-	memcached:1.6.47-alpine"
     "dragonfly	-	docker.dragonflydb.io/dragonflydb/dragonfly:v1.35.1"
-    "acme	-	neilpang/acme.sh:3.1.6"
-    "alpine	-	alpine:3.24.2"
+    "acme	-	neilpang/acme.sh:3.1.7"
+    "alpine	-	alpine:3.24.4"
 )
 
 die() {

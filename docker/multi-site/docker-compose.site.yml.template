@@ -215,7 +215,7 @@ services:
   # Cache - Memcached (alternative)
   # ===========================================================================
   memcached:
-    image: memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+    image: memcached:1.6.47-alpine@sha256:6cddaa7796e9322de7ca2778b48ed7878c51b6514acaa68773f3282a75c76f32
     container_name: ${SITE_PREFIX}-memcached
     restart: unless-stopped
     logging: *default-logging
@@ -342,7 +342,7 @@ services:
     # The Alpine of docker/images.lock, whose BusyBox tools the tests run
     # init.sh with and which a release pins too: resolve-bases.sh keeps this
     # line on the lock.
-    image: alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     container_name: ${SITE_PREFIX}-phpmyadmin-init
     logging: *default-logging
     entrypoint: ["/usr/local/bin/init-phpmyadmin"]

@@ -16,27 +16,27 @@
 # packages the PHP-FPM and cron images install, and receive no security
 # update. setup.sh refuses a KVS archive that needs it.
 #
-# Resolved on 2026-12-21.
+# Resolved on 2026-12-26.
 
 # Build bases
 php-fpm	8.1	php:8.1-fpm@sha256:a3118db1911fdd3b3ac66605122ddc859286688ced86fc860fec6d19cc2d6c55
-php-fpm	8.2	php:8.2-fpm@sha256:7dc72667d2067d7462a824c5ab239e364797e0a7d3f58bc4a9a2b04d6a7523c0
-php-fpm	8.3	php:8.3-fpm@sha256:a629b3a12550adb8957323a4f5169bddc2203c356afe5c06caaa73c85d584bc9
-php-fpm	8.4	php:8.4-fpm@sha256:cac1a98c3857bd820ae1d73d09a12e959dfa33fb4c6c1333cf8b2229a52ee25f
+php-fpm	8.2	php:8.2-fpm@sha256:ad50595502d8a3310cc319011614e99555edd4c4b31116a90d8606cd0bed2d4c
+php-fpm	8.3	php:8.3-fpm@sha256:87e2c4f16c3e4d4a3a12221098a129aae5fee2f4ce703728818ead0e8926a3dc
+php-fpm	8.4	php:8.4-fpm@sha256:5361cdab417e1b2b01e23634a5e093b12ad3a8c1fbcac4ee9e0e954fad2ba5d7
 php-cli	8.1	php:8.1-cli@sha256:76e563191d1ade120313a8736df24154d21da5155c0756f147c0b01bd19d9087
-php-cli	8.2	php:8.2-cli@sha256:99357a7ec28d2e2e22e401d884b168ab2954de011d452095971d19c8d33d26e0
-php-cli	8.3	php:8.3-cli@sha256:62ef1a00df8fd0fff1ede138848c42f8d9ddf920c2766f208d6581cd90e07bbf
-php-cli	8.4	php:8.4-cli@sha256:cc6198488c02913c0d13f530f3033180d5754c4da03f232d79432483f418add3
+php-cli	8.2	php:8.2-cli@sha256:c920cf7866c427c21c203fb0e7b1b7996554761bd1c34e5ea646054723df2abb
+php-cli	8.3	php:8.3-cli@sha256:19b402dd653a148ab6f93d2d7e001d17dab084563d6236c357539e105947e6be
+php-cli	8.4	php:8.4-cli@sha256:d651ca5519da2540f5c7c90488f6e6296a8a768abe6d379a6f53b73d5c413b89
 nginx	-	nginx:mainline@sha256:d7651a0bea498cc758e97b83fd83bfd43971169f4a5ef8009ccda1cec48813e7
 debian	-	debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 manticore	-	manticoresearch/manticore:29.9.0@sha256:b42044f30fbf2f39c65b9e523e4219667ed3b33b9598d72dfd92833a4c49657e
 
 # Images the compose file runs unchanged
 caddy	-	caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
-mariadb	11.4	mariadb:11.4.13@sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b
-mariadb	11.8	mariadb:11.8.9@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc
-mariadb	12.3	mariadb:12.3.3@sha256:4aaf88b3106382c8c18e49f0cec60267be618fc22f858c4503afb2a2555afed3
-memcached	-	memcached:1.6.45-alpine@sha256:084fb554292d1447bc2c68b80c2331b98834514f56c866bc21a61be3c2ee376d
+mariadb	11.4	mariadb:11.4.14@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+mariadb	11.8	mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+mariadb	12.3	mariadb:12.3.4@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021
+memcached	-	memcached:1.6.47-alpine@sha256:6cddaa7796e9322de7ca2778b48ed7878c51b6514acaa68773f3282a75c76f32
 dragonfly	-	docker.dragonflydb.io/dragonflydb/dragonfly:v1.35.1@sha256:af7f7f1143269c7ffe4128451dff8f8fc09e157d885abcc9bafeec832d2928e6
-acme	-	neilpang/acme.sh:3.1.6@sha256:fd072646a6acf330795e63ff231ec9fd65d80ca00ddaa83ca10617ab7fd48a9b
-alpine	-	alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+acme	-	neilpang/acme.sh:3.1.7@sha256:28e41b1c19218550f516798877d701a2a9ca0903c67c2cd156df9a960da425b9
+alpine	-	alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
