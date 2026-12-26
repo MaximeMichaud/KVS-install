@@ -424,6 +424,7 @@ func TestEnvErrorsOmitValues(t *testing.T) {
 		{"doubled quote before template", "API_TOKEN=\"\"" + marker + "=${", "API_TOKEN"},
 		{"quote", "SETTING=\"" + marker, "SETTING"},
 		{"key", "BAD!KEY=" + marker, "variable name"},
+		{"empty key", "=\"" + marker + "\"" + marker + "=note KVS_STACK_VERSION=1", "key cannot be empty"},
 		{"template", "SETTING=" + marker + "${", "SETTING"},
 		{"nested-template", "SETTING=" + marker + "${MISSING_FIXTURE:-${}}", "SETTING"},
 		{"required", "SETTING=${MISSING_FIXTURE:?${SOURCE}}", "SETTING"},
@@ -454,8 +455,18 @@ func TestEnvErrorsOmitValues(t *testing.T) {
 		{"no certain key", "=\"" + marker + "\"" + marker + "=note KVS_STACK_VERSION=1\n", "", "line 2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			i := newInstance(t, "DOMAIN=example.test\n"+tc.line)
-			remove := newInstance(t, "DOMAIN=\"example.test\" KVS_STACK_VERSION=1\n"+tc.line)
+			// The operator may have changed the file since detection, even
+			// introducing a syntax error that now prevents a fresh read.
+			changed := func(prefix string) *Instance {
+				t.Helper()
+				i := newInstance(t, prefix)
+				if err := os.WriteFile(i.EnvPath, []byte(prefix+tc.line), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return i
+			}
+			i := changed("DOMAIN=example.test\n")
+			remove := changed("DOMAIN=\"example.test\" KVS_STACK_VERSION=1\n")
 			for _, err := range []error{i.SetEnv("KVS_STACK_VERSION", "1.1.0"), remove.UnsetEnv("KVS_STACK_VERSION")} {
 				if err == nil || strings.Contains(err.Error(), marker) || !strings.Contains(err.Error(), tc.location) ||
 					!strings.Contains(err.Error(), "KVS_STACK_VERSION") || (tc.first != "" && !strings.Contains(err.Error(), tc.first)) {

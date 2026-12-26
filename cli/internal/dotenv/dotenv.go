@@ -151,6 +151,11 @@ func scanEntry(src string, start int) (Entry, int, error) {
 	e.bare = sep < 0
 	if sep >= 0 {
 		e.Key = strings.TrimRightFunc(src[keyStart:sep], unicode.IsSpace)
+		// Compose 5.8.1 refuses an empty name, including an export
+		// keyword on a line of its own. Stop before editing the file.
+		if e.Key == "" {
+			return e, 0, errors.New("key cannot be empty")
+		}
 		e.Inherited = src[sep] == '\n'
 		valueStart = sep + 1
 	}
