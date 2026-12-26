@@ -13,11 +13,13 @@ import (
 
 // The runs a journal records, named the way the history of the state
 // names them. A restore replays an archive over the database and adds no
-// entry to the history.
+// entry to the history, and neither does a move of the archives of the KVS
+// backup plugin run on its own.
 const (
 	ActionUpgrade  = "upgrade"
 	ActionRollback = "rollback"
 	ActionRestore  = "restore"
+	ActionBackups  = "private-backups"
 )
 
 // The phases of a run, in the order an upgrade goes through them. A run
@@ -57,7 +59,8 @@ type Journal struct {
 	// journal of an older one. SaveJournal sets it on the first save of a
 	// run.
 	Format int `json:"format,omitempty"`
-	// Action is the run: ActionUpgrade, ActionRollback or ActionRestore.
+	// Action is the run: ActionUpgrade, ActionRollback, ActionRestore or
+	// ActionBackups, which stays in PhaseRecord since it changes no version.
 	Action string `json:"action"`
 	// From is the version the stack ran when the run started, and To the
 	// one the run installs. They are equal when an upgrade applies the
@@ -137,9 +140,14 @@ type Journal struct {
 	Services   []string          `json:"services,omitempty"`
 	Containers map[string]string `json:"containers,omitempty"`
 	// Stopped are the services the run stopped before its backup and its
-	// replay, so that nothing writes to the database meanwhile: a run
-	// undone before compose started brings them back.
+	// replay, so that nothing writes to the database meanwhile, or before
+	// it moved the archives of the backup plugin: a run undone before compose
+	// started, or recorded by recover, brings them back.
 	Stopped []string `json:"stopped,omitempty"`
+	// BackupsReturned is set before a manual rollback brings the archives of
+	// the backup plugin back into the site, for a version without their
+	// private volume.
+	BackupsReturned bool `json:"backups_returned,omitempty"`
 	// DataFolder is the folder of the MariaDB data volume the run moves
 	// the data files to, named before the move begins. DataMoved is set
 	// once every file moved, before any server starts on the fresh
@@ -241,13 +249,18 @@ func (j *Journal) Describe(state *State) string {
 	if j.Action == ActionRestore {
 		run, versions = "a restore", "of "+filepath.Base(j.Replay)
 	}
+	during := " during " + j.Phase
+	if j.Action == ActionBackups {
+		// The move has one phase, whose name says nothing of it.
+		run, versions, during = "a move of the plugin backups", "to the private volume of "+state.Label(j.To), ""
+	}
 	if j.Failed.IsZero() {
-		return fmt.Sprintf("%s %s was interrupted during %s on %s UTC", run, versions, j.Phase, started)
+		return fmt.Sprintf("%s %s was interrupted%s on %s UTC", run, versions, during, started)
 	}
 	failed := j.Failed.UTC().Format("2006-01-02 15:04")
 	switch {
 	case j.Phase != PhaseRollback || j.Action == ActionRestore:
-		return fmt.Sprintf("%s %s failed during %s on %s UTC: %s", run, versions, j.Phase, failed, j.Failure)
+		return fmt.Sprintf("%s %s failed%s on %s UTC: %s", run, versions, during, failed, j.Failure)
 	case j.Action == ActionRollback:
 		return fmt.Sprintf("undoing a rollback %s failed on %s UTC: %s", versions, failed, j.Failure)
 	}

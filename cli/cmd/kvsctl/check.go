@@ -182,6 +182,9 @@ func printPlan(w io.Writer, plan *upgrade.Plan, inst *instance.Instance, state *
 		line("Engine", "runs on %s%s", plan.Architecture, at)
 	}
 	line("Database", "%s", databaseSummary(plan))
+	if move := plan.BackupsMove(); move != "" {
+		line("Archives", "%s", move)
+	}
 	if plan.OneWay {
 		line("Rollback", "one way: a rollback recreates the MariaDB data directory and replays the backup")
 	}

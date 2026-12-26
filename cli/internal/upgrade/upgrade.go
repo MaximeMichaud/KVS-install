@@ -39,6 +39,10 @@ const (
 	// StepRestore replays an archive over the database, the step of a
 	// restore and of the recover that finishes one.
 	StepRestore = "restore"
+	// StepBackups moves the archives of the KVS backup plugin to their
+	// private volume. An upgrade runs it after its verification, for a
+	// release that has the volume, and recover when it was cut short.
+	StepBackups = "private-backups"
 )
 
 // UpgradeSteps and RollbackSteps are the steps each action runs, in order,
@@ -51,11 +55,14 @@ var (
 
 // RecoverSteps are the steps Recover runs for the run a journal names: a
 // restore is finished and its stack verified, a run that passed its
-// verification is recorded, and any other is rolled back.
+// verification is recorded, a move of the plugin backups is finished, and
+// any other is rolled back.
 func RecoverSteps(j *instance.Journal) []string {
 	switch {
 	case j != nil && j.Action == instance.ActionRestore:
 		return []string{StepConfirm, StepRestore, StepVerify}
+	case j != nil && j.Action == instance.ActionBackups:
+		return []string{StepConfirm, StepBackups}
 	case j != nil && j.Phase == instance.PhaseRecord:
 		return []string{StepConfirm, StepRecord}
 	}
@@ -366,6 +373,13 @@ type Plan struct {
 	// DatabaseSize is what the tables of the site take, zero when it was
 	// not read.
 	DatabaseSize int64
+	// MovesBackups is set when the target keeps the archives of the KVS
+	// backup plugin in a private volume and the site has them in the default
+	// folder, under the web root. BackupArchives and BackupBytes are what the
+	// host counts there.
+	MovesBackups   bool
+	BackupArchives int
+	BackupBytes    int64
 	// TrackedFiles is how many release files the snapshot records.
 	TrackedFiles int
 	// LocalChanges are the release files that no longer match it.

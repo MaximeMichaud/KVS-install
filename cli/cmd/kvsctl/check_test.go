@@ -139,6 +139,28 @@ func TestPrintPlanCountsWhatThePullDownloads(t *testing.T) {
 	}
 }
 
+// check announces that the upgrade moves the archives of the backup plugin,
+// since the site is down meanwhile, and says nothing when it does not.
+func TestPrintPlanAnnouncesTheMoveOfThePluginBackups(t *testing.T) {
+	root := newRoot(t)
+	state := &instance.State{Current: "1.0.0", Files: []string{"docker/docker-compose.yml"}}
+	inst := saveState(t, root, state)
+	plan := readyPlan()
+	show := func() string {
+		var out bytes.Buffer
+		printPlan(&out, plan, inst, state, "", "")
+		return out.String()
+	}
+	if text := show(); strings.Contains(text, "Archives") {
+		t.Errorf("a plan that moves nothing:\n%s", text)
+	}
+	plan.MovesBackups, plan.BackupArchives, plan.BackupBytes = true, 2, 3_000_000
+	want := "Archives     2 archives (3 MB) of the KVS backup plugin move from admin/data/backup to a private volume once the new version is healthy; the site is down while they are copied\n"
+	if text := show(); !strings.Contains(text, want) {
+		t.Errorf("the plan lacks\n%s\nin\n%s", want, text)
+	}
+}
+
 // usePlan stands plan in for the plan check and upgrade make, for the
 // length of the test, and returns the options of the runner it was asked
 // for, which carry the flags of the command.

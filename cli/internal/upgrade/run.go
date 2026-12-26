@@ -83,6 +83,9 @@ func (r *Runner) Run(ctx context.Context, state *instance.State, plan *Plan) (er
 	r.announceImages(plan)
 	r.announceReleases(plan)
 	r.announceDisk(plan)
+	if move := plan.BackupsMove(); move != "" {
+		r.log(move)
+	}
 	if !r.Opts.Yes {
 		r.start(StepConfirm, capitalize(plan.action())+"?")
 		question := fmt.Sprintf("%s: %s (%s to download)?", r.Inst.Domain(), plan.action(), humanBytes(plan.Bytes))
@@ -225,6 +228,9 @@ func (r *Runner) change(ctx context.Context, state *instance.State, plan *Plan, 
 		r.log("the journal could not be updated: " + err.Error())
 	}
 	r.done(StepVerify, "healthy")
+	if err := r.settleBackups(ctx, state, j); err != nil {
+		return err
+	}
 	return r.record(state, j, journaled)
 }
 
@@ -504,8 +510,13 @@ func (r *Runner) dbBudget(seriesChange bool) time.Duration {
 // journal on disk is in the record phase, which is what lets recover finish
 // the job when the state cannot be written.
 func (r *Runner) record(state *instance.State, j *instance.Journal, journaled bool) error {
-	if j.Action == instance.ActionRollback {
+	switch j.Action {
+	case instance.ActionRollback:
 		return r.recordRollback(state, j, journaled)
+	case instance.ActionBackups:
+		// It installed nothing: the state has nothing to learn from it.
+		r.dropJournal()
+		return nil
 	}
 	reapply := j.From == j.To
 	// A re-apply over the checkout adopt recorded lays the files of the
