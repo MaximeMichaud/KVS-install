@@ -999,11 +999,11 @@ func missingBytes(img manifest.Image, local map[string]bool) int64 {
 var measure = diskspace.Measure
 
 // pulledRoom is what the images to pull take on disk, from what they
-// download. The images of the releases unpack to 2.6 to 3.4 times their
-// download, counted as 3.5 here. The containerd image store also keeps the
-// download itself (kept), where the older stores of Docker delete it once
-// unpacked. An estimate too low lets the pull fill the disk of a running
-// MariaDB, which takes the site down.
+// download. An image unpacks to 2.4 to 3.7 times its download, and those of
+// a whole release to 3 times it, counted as 3.5 here. The containerd image
+// store also keeps the download itself (kept), where the older stores of
+// Docker delete it once unpacked. An estimate too low lets the pull fill the
+// disk of a running MariaDB, which takes the site down.
 func pulledRoom(bytes int64, kept bool) (room int64, what string) {
 	if kept {
 		return bytes * 9 / 2, fmt.Sprintf("the images to pull (%s, counted 4.5 times for the download and its unpacked layers)", humanBytes(bytes))
