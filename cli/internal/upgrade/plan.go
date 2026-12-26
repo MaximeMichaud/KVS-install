@@ -754,6 +754,7 @@ func (r *Runner) planBundle(ctx context.Context, plan *Plan, state *instance.Sta
 	if !ok {
 		return nil
 	}
+	r.planBackups(plan, compose)
 	return r.targetServices(ctx, compose)
 }
 

@@ -350,6 +350,7 @@ func TestCommandsRefuseAnInterruptedRun(t *testing.T) {
 	for _, args := range [][]string{
 		{"check"}, {"upgrade"}, {"rollback"}, {"backup"}, {"adopt"},
 		{"restore", "--latest"}, {"clean"}, {"update-cli"},
+		{"private-backups"}, {"private-backups", "--check"},
 	} {
 		cmd := rootCmd()
 		cmd.SetArgs(append(args, "--root", dir, "--manifest", missing, "--plain", "--yes"))

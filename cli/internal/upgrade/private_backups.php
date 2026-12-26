@@ -1,0 +1,213 @@
+<?php
+declare(strict_types=1);
+/* KVSCTL_PRIVATE_BACKUPS: where the KVS backup plugin keeps its archives.
+   "inspect" and "access" change nothing. "return" is the way back to a release
+   without the private volume: the init image only ships the move into it. It
+   runs as the owner of the site while PHP and cron are stopped, and loads no
+   KVS code. Every copy is verified and on disk before the plugin is switched,
+   and only then are the copies of the volume removed. The .pending record is
+   the one of the init step, which finishes a return that was cut short by
+   moving the archives into the volume again. */
+umask(0077);
+set_error_handler(static function (int $code): bool {
+    // The message of PHP names files, which can hold private information.
+    throw new RuntimeException('a file operation failed: check the permissions, the free space and the settings of the plugin');
+});
+
+function need(bool $ok, string $why): void
+{
+    if (!$ok) { throw new RuntimeException($why); }
+}
+
+// The folder the plugin is set to, read the way the init step reads it.
+function pluginSettings(string $site, string $store): array
+{
+    $file = "$site/admin/data/plugins/backup/data.dat";
+    need(!is_link($file), 'the settings of the plugin are a link');
+    $raw = file_exists($file) ? file_get_contents($file) : null;
+    $config = $raw === null ? [] : unserialize($raw, ['allowed_classes' => false]);
+    need(is_array($config) && ($raw === null || serialize($config) === $raw)
+        && is_string($config['backup_folder'] ?? ''), 'the settings of the plugin are not recognized');
+    $set = $config['backup_folder'] ?? '';
+    $folder = $set === '' ? '' : (rtrim($set, '/') ?: '/');
+    $place = 'custom';
+    if (in_array($folder, ['', "$site/admin/data/backup", '/PATH/admin/data/backup', 'admin/data/backup'], true)) {
+        $place = 'default';
+    } elseif (preg_match('~^' . preg_quote($store, '~') . '/[0-9a-f]{32}$~D', $folder)) {
+        $place = 'private';
+    }
+    return ['file' => $file, 'raw' => $raw, 'config' => $config, 'folder' => $folder, 'place' => $place];
+}
+
+// The archives of a folder, name to size. The access file KVS writes and the
+// unfinished copies of a move or a return cut short are not archives.
+function archives(string $dir): array
+{
+    $found = [];
+    if (!file_exists($dir) && !is_link($dir)) { return $found; }
+    need(realpath($dir) === $dir && is_dir($dir), 'a backup folder is not a plain directory');
+    foreach (new FilesystemIterator($dir) as $entry) {
+        need(!$entry->isLink() && $entry->isFile(), 'a backup folder holds something else than files');
+        $name = $entry->getFilename();
+        if ($name !== '.htaccess' && !preg_match('/^\.(?:copy|return)-[0-9a-f]{24}$/D', $name)) {
+            $found[$name] = $entry->getSize();
+        }
+    }
+    return $found;
+}
+
+function usage(string $dir, string $filesystem): array
+{
+    $found = $dir === '' ? [] : archives($dir);
+    return ['files' => count($found), 'bytes' => array_sum($found),
+        'free' => is_dir($filesystem) ? (int) disk_free_space($filesystem) : 0];
+}
+
+function toDisk(string $path): void
+{
+    $file = fopen($path, 'r+b');
+    $ok = fsync($file);
+    fclose($file);
+    need($ok, 'a file could not be written to the disk');
+}
+
+function same(string $a, string $b): bool
+{
+    return !is_link($a) && !is_link($b) && is_file($a) && is_file($b)
+        && hash_file('sha256', $a) === hash_file('sha256', $b);
+}
+
+function replaceFile(string $path, string $bytes): void
+{
+    $tmp = $path . '.' . bin2hex(random_bytes(12));
+    try {
+        need(file_put_contents($tmp, $bytes) === strlen($bytes), 'a setting could not be written');
+        toDisk($tmp);
+        rename($tmp, $path);
+        toDisk($path);
+    } finally {
+        clearstatcache();
+        if (is_file($tmp)) { unlink($tmp); }
+    }
+}
+
+function bringBack(string $source, string $target): void
+{
+    $tmp = dirname($target) . '/.return-' . bin2hex(random_bytes(12));
+    try {
+        need(copy($source, $tmp), 'an archive could not be copied');
+        touch($tmp, filemtime($source));
+        // Never over an existing file. The flush follows the link: the volume
+        // and the site can be two filesystems, and the private copy goes only
+        // once this one, its name included, survives a power cut.
+        link($tmp, $target);
+        try {
+            toDisk($target);
+        } catch (Throwable $error) {
+            unlink($target);
+            throw $error;
+        }
+    } finally {
+        clearstatcache();
+        if (is_file($tmp)) { unlink($tmp); }
+    }
+}
+
+function returnBackups(string $site, string $store): int
+{
+    $plugin = pluginSettings($site, $store);
+    need($plugin['place'] === 'private', 'the plugin does not use the private volume');
+    $folder = $plugin['folder'];
+    $id = basename($folder);
+    $old = "$site/admin/data/backup";
+    $pending = "$store/.pending";
+    need(!is_link($folder) && is_dir($folder), 'the private folder of the plugin is missing from the volume');
+    need(!is_link($pending), 'the record of an unfinished move is a link');
+    $began = file_exists($pending);
+    need(!$began || file_get_contents($pending) === $id, 'the record of an unfinished move names another folder');
+    if (!file_exists($old) && !is_link($old)) { mkdir($old, 0700); }
+    archives($old);
+    foreach (new FilesystemIterator($old) as $entry) {
+        if (preg_match('/^\.return-[0-9a-f]{24}$/D', $entry->getFilename())) { unlink($entry->getPathname()); }
+    }
+    // A name both folders hold must be one archive: checked before any change.
+    $names = array_map('strval', array_keys(archives($folder)));
+    $missing = [];
+    foreach ($names as $name) {
+        if (!file_exists("$old/$name")) {
+            $missing[] = $name;
+        } else {
+            need(same("$folder/$name", "$old/$name"),
+                'an archive in admin/data/backup has the name of a private one and another content');
+        }
+    }
+    if (!$began) { replaceFile($pending, $id); }
+    $made = [];
+    try {
+        foreach ($missing as $name) {
+            bringBack("$folder/$name", "$old/$name");
+            $made[] = "$old/$name";
+            need(same("$folder/$name", "$old/$name"), 'a copy differs from its archive');
+        }
+        need(file_get_contents($plugin['file']) === $plugin['raw'], 'the settings of the plugin changed meanwhile');
+        $config = $plugin['config'];
+        $config['backup_folder'] = $old;
+        replaceFile($plugin['file'], serialize($config));
+    } catch (Throwable $error) {
+        clearstatcache();
+        if (file_get_contents($plugin['file']) === $plugin['raw']) {
+            // The plugin still reads the volume: leave the site as it was.
+            foreach ($made as $path) { unlink($path); }
+            if (!$began) { unlink($pending); }
+        }
+        throw $error;
+    }
+    foreach ($names as $name) {
+        need(same("$folder/$name", "$old/$name"), 'an archive changed meanwhile, both copies were kept');
+        unlink("$folder/$name");
+    }
+    // Only the verified copies above, and the unfinished one of a move cut
+    // short, belong to this move. Leave any operator files or new arrivals in
+    // the volume.
+    foreach (new FilesystemIterator($folder) as $entry) {
+        if (preg_match('/^\.copy-[0-9a-f]{24}$/D', $entry->getFilename())) { unlink($entry->getPathname()); }
+    }
+    if (!(new FilesystemIterator($folder))->valid()) { rmdir($folder); }
+    unlink($pending);
+    return count($names);
+}
+
+try {
+    [, $mode, $site, $store] = $argv;
+    if ($mode === 'inspect') {
+        $plugin = pluginSettings($site, $store);
+        $private = $plugin['place'] === 'private';
+        echo json_encode([
+            'plugin' => is_file("$site/admin/plugins/backup/backup.php"),
+            'place' => $plugin['place'],
+            'folder' => $plugin['folder'],
+            'missing' => $private && !is_dir($plugin['folder']),
+            'pending' => file_exists("$store/.pending"),
+            'site' => usage($plugin['place'] === 'custom' ? '' : "$site/admin/data/backup", "$site/admin/data"),
+            'store' => usage($private ? $plugin['folder'] : '', $store),
+        ]);
+    } elseif ($mode === 'access') {
+        $folder = $argv[4];
+        need(is_dir($folder) && is_readable($folder) && is_writable($folder) && is_executable($folder),
+            'the folder is missing, or uid 1000 cannot read and write it');
+        $resolved = realpath($folder);
+        $root = realpath($site);
+        need($resolved !== false && $root !== false && !str_starts_with("$folder/", "$site/")
+            && !str_starts_with("$resolved/", "$root/"),
+            'choose a backup folder outside the web root in the plugin');
+        echo '{}';
+    } elseif ($mode === 'return') {
+        echo json_encode(['files' => returnBackups($site, $store)]);
+    } else {
+        throw new RuntimeException('unknown mode');
+    }
+} catch (Throwable $error) {
+    fwrite(STDERR, 'Plugin backups: ' . ($error instanceof RuntimeException
+        ? $error->getMessage() : 'the settings or the folders of the plugin could not be read') . "\n");
+    exit(1);
+}

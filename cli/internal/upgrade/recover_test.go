@@ -902,6 +902,9 @@ func TestRecoverSteps(t *testing.T) {
 			t.Errorf("a restore in its %s phase: %v", phase, got)
 		}
 	}
+	if got := RecoverSteps(&instance.Journal{Action: instance.ActionBackups, Phase: instance.PhaseRecord}); !slices.Equal(got, []string{StepConfirm, StepBackups}) {
+		t.Errorf("a move of the plugin backups: %v", got)
+	}
 }
 
 // An upgrade that failed and was rolled back is tried again: the second

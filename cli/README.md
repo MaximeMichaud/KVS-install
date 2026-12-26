@@ -362,16 +362,18 @@ has no place on a production server.
   filesystem follows, with what is free there, what the upgrade needs and
   what that is made of, then a `not measured` line for each need it could
   not measure, with why: such a need blocks nothing, and `kvsctl upgrade`
-  says it again before its question. Then the PHP, KVS and Compose the
-  release needs against what the site and the machine have, what happens to
-  MariaDB, the engine, what happens to the database, the health of the
-  services or, when none of them runs, why and what to do, as `status` says
-  it, the release files edited on this machine, the last upgrade when it
-  failed, was cancelled or was interrupted and was rolled back, and what
-  blocks the upgrade, or `Ready` with the `kvsctl upgrade` command to run,
-  the flags given to `check` included, once the `kvsctl` that holds the
-  lock has ended when one does. The stack is not touched, and it exits 0
-  whether the upgrade is blocked or not.
+  says it again before its question. The plan compares the PHP, KVS and
+  Compose requirements with the installed versions. It describes the
+  Docker engine, the MariaDB version and any database changes. An
+  `Archives` line shows the count and size of the
+  [KVS backup archives](#archives-of-the-kvs-backup-plugin) to move and
+  warns about downtime. The plan
+  also lists service health, locally edited files and any problems with
+  the last upgrade. Resolve the blockers it lists before proceeding.
+  Once the plan says `Ready`, it prints the upgrade command with the
+  options supplied to `check`. Wait for any other process holding the
+  installation lock to finish before running it. A successful `check`
+  leaves the stack unchanged and exits 0 even if it reports blockers.
 - `kvsctl releases [--json]`: the releases of the manifest, newest first,
   each with its day in UTC, the PHP series it publishes images for, the
   oldest version it upgrades from directly (`min_from`), what it does to the
@@ -446,6 +448,12 @@ has no place on a production server.
 - `kvsctl restore [archive] [--latest] [--env] [--other-site] [--no-backup]`:
   replay the database of an archive, see [Backups](#backups).
   `--health-timeout D` and `--db-timeout D` as for `upgrade`.
+- `kvsctl private-backups` retries the
+  [backup migration](#archives-of-the-kvs-backup-plugin) after an upgrade.
+  - `--check` reads the settings without locking the site and checks
+    access from PHP-FPM and cron. It exits 1 if the folder is under the web
+    root, a move is incomplete or either service cannot use the folder.
+  - `--health-timeout D` and `--db-timeout D` work as for `upgrade`.
 - `kvsctl adopt [--version V] [--force]`: record a stack `kvs-install.sh`
   installed, see [Taking over a stack](#taking-over-a-stack).
 - `kvsctl clean [--dry-run]`: remove what earlier upgrades left behind: the
@@ -604,8 +612,9 @@ manifest, queries GitHub releases or writes the update reminder cache.
 2. **Confirm.** Every service with the image it runs and the one the
    release pins, and what is left to download; the notes of every release
    the upgrade installs, the ones it skips included, the highlights and the
-   link to the changelog; what happens to the database; what the plan could
-   not measure on disk. Then the question, unless `--yes`.
+   link to the changelog; what happens to the database, and to the archives
+   of the backup plugin when they move; what the plan could not measure on
+   disk. Then the question, unless `--yes`.
 3. **Back up.** The database and the configuration go to `backups/` (see
    [Backups](#backups)), unless `--skip-backup`; the archives beyond
    `--keep` go, the last written kept.
@@ -687,7 +696,12 @@ manifest, queries GitHub releases or writes the update reminder cache.
    `--allow-unhealthy` aside, must run the image the release pins for it,
    compared by image ID: a container left on another image, by a compose run
    from a shell that exported an older pin for instance, fails the upgrade.
-8. **Record.** `kvsctl/state.json` gets the new version, the previous one,
+8. **Move the plugin backups.** From 26.12.0, the upgrade moves archives
+   from the plugin's default folder after verifying the new stack. It
+   stops Nginx, PHP-FPM and cron during the copy. If the copy fails but
+   the services restart, the upgrade completes with a warning. See
+   [Archives of the KVS backup plugin](#archives-of-the-kvs-backup-plugin).
+9. **Record.** `kvsctl/state.json` gets the new version, the previous one,
    the release files and their checksums, the archive a rollback would
    replay and the history; `KVS_STACK_VERSION` in `.env` names the version,
    and the journal goes.
@@ -868,7 +882,11 @@ first and goes on, unless it must back up the live database first: then
 repair MariaDB, or pass `--no-backup`. Once its first change is made, it is
 not interrupted; one that fails part way exits 5 and keeps its journal, and
 `kvsctl recover` returns the stack to the version the rollback started
-from. A rollback only goes back: after one, the previous version recorded is
+from. When the previous version is older than 26.12.0, a rollback first
+brings the archives of the KVS backup plugin back under the web root, since
+that version cannot reach the private volume (see
+[Archives of the KVS backup plugin](#archives-of-the-kvs-backup-plugin)).
+A rollback only goes back: after one, the previous version recorded is
 the newer one, and installing it again is `kvsctl upgrade --version V`. It
 never moves MariaDB to a newer series either.
 
@@ -912,8 +930,8 @@ for their whole run:
   a line of the log, `cancelled: <error>`;
 - a second one, or any that comes while a rollback runs, is said and
   ignored: `SIGINT: the rollback is running and is not interrupted`, and the
-  same of the replay of a restore, or of the recovery `recover` runs; on the
-  interactive screen, Ctrl-C then shows
+  same of the replay of a restore, of the move of the plugin backups, or of
+  the recovery `recover` runs; on the interactive screen, Ctrl-C then shows
   `rollback in progress: Ctrl-C does not interrupt it`;
 - a terminal or an SSH session that goes away (SIGHUP) stops nothing: the
   screen ends, the run carries on to its end, and its log says how it went;
@@ -958,7 +976,10 @@ with when and why, and `recover` runs that rollback again once the cause is
 fixed; the history then keeps both causes. A restore is finished: cut before
 its replay, the services it stopped start again; cut during it, the archive
 is replayed again, from the start; cut after it, what was left is done.
-Then the stack is verified as at the end of a restore.
+Then the stack is verified as at the end of a restore. A move of the
+archives of the backup plugin is finished, whether an upgrade or
+`kvsctl private-backups` had begun it, and the services it stopped start
+again.
 `recover` tells a run whose compose never started from one whose containers
 were brought up by hand since, and finishes a journal an older `kvsctl` left
 by the rule of that version. It takes the lock and writes a log like any
@@ -1102,6 +1123,68 @@ extract it in the installation directory with
 `kvs-install.sh`, run again on an installation `kvsctl` does not manage,
 keeps `backups/` and `kvsctl/` in its new copy.
 
+## Archives of the KVS backup plugin
+
+The KVS plugin in the admin panel saves a database dump and the site
+configuration in each archive. Back these files up separately from
+`kvsctl backup`. Before upgrading, verify an independent copy of the
+archives and `admin/data/plugins/backup/data.dat`.
+
+From 26.12.0, new installations use the per-site `kvs-backups` volume.
+PHP-FPM, cron and the setup container mount it. Nginx has no access to
+that volume. Keep it with the site's files and plugin settings when
+restoring or moving the site. **`docker compose down -v` deletes the
+archives and database volumes.**
+
+### Plan the move
+
+- Review the `Archives` line of `kvsctl check`. For the default folder
+  `admin/data/backup`, reserve space for a second copy of the archives
+  plus 1 GiB on the destination filesystem.
+- Plan downtime for the copy and verification. Nginx, PHP-FPM and cron
+  stop during the move. Larger archives take longer.
+- A custom folder stays unchanged. Keep it outside the web root and
+  mount it in both PHP-FPM and cron.
+
+Once the new stack is healthy, `kvsctl upgrade` checks the Compose mounts
+including overrides. PHP-FPM, cron and `kvs-init` must share the same
+writable site and backup volume. The upgrade runs only the migration step
+of the release's pinned `kvs-init` image.
+
+The migration preserves filenames, timestamps, schedules and plugin
+settings. It checks each copy with SHA-256, switches the plugin to
+`/var/lib/kvs-backups/<32 hex digits>` and removes the verified originals.
+A conflicting file, an unexpected link or directory, unreadable settings
+or insufficient space can prevent the move. Review any warnings even
+when the stack upgrade succeeds.
+
+### Verify or resume the move
+
+Run `sudo kvsctl private-backups --check` after the upgrade. If a journal
+remains open after an interruption, resolve the reported problem and
+run `sudo kvsctl recover` first. If the upgrade finished but the move is
+incomplete, fix the cause and retry during a maintenance window.
+
+```bash
+sudo kvsctl private-backups
+sudo kvsctl private-backups --check
+```
+
+The check should exit 0. Confirm the archive list in **Plugins → Backup**
+and create a test backup.
+
+### Roll back with the archives
+
+A rollback between two versions with the volume leaves the archives in
+place. A rollback to an older stack without the volume returns them to
+`admin/data/backup` before installing the old files. **Verify that the
+old web server blocks access to this directory before confirming.**
+
+The rollback stops if the private folder is missing, space is insufficient
+or two different archives share a name. A conflict preserves both files.
+Use `kvsctl rollback` so that the plugin can still find the archives.
+Replacing the Compose file by hand can disconnect the volume.
+
 ## Troubleshooting
 
 - `another kvsctl is running (pid ..., upgrade, started ...)` (exit 6):
@@ -1130,6 +1213,12 @@ keeps `backups/` and `kvsctl/` in its new copy.
   rollback started from. After `kvsctl restore`, `kvsctl recover` finishes
   the restore, and replays the archive again first when its replay had
   begun and not ended.
+- `the archives of the backup plugin were not all moved to the private volume: ...`:
+  the stack upgrade finished. Fix the reported problem, then retry with
+  `kvsctl private-backups`. See
+  [Archives of the KVS backup plugin](#archives-of-the-kvs-backup-plugin).
+- `... is installed, but the site did not come back after the services stopped to move the archives ...`
+  (exit 8): fix the cause, then run `kvsctl recover`, which starts them.
 - Exit 8: the new version runs and the site is healthy, but
   `kvsctl/state.json` could not be written. Fix the cause (a full disk, a
   read-only filesystem), then `kvsctl recover` records it.
