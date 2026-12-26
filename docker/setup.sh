@@ -221,6 +221,11 @@ ENVIRONMENT VARIABLES:
                           that doubles up to 5 minutes, while the other
                           workers go on. The planning scan and the final
                           rsync pass get the same attempts.
+    IMPORT_TRANSFER_ORDER=name|disk
+                          A single worker uses rsync by default. Set disk
+                          to read regular files in disk order on the source
+                          before the final rsync pass (requires Perl, GNU
+                          tar and a filesystem with block mappings).
     IMPORT_DISKSTATS_INTERVAL=S Seconds between two readings of how busy
                           the disks of the old server are, shown with the
                           transfer progress (30, range 0-300; 0 for none).
@@ -2141,6 +2146,7 @@ IMPORT_SIZE_TIMEOUT="${IMPORT_SIZE_TIMEOUT:-300}"
 IMPORT_TRANSFER_JOBS="${IMPORT_TRANSFER_JOBS:-1}"
 IMPORT_TRANSFER_CHUNK="${IMPORT_TRANSFER_CHUNK:-20000}"
 IMPORT_TRANSFER_RETRIES="${IMPORT_TRANSFER_RETRIES:-8}"
+IMPORT_TRANSFER_ORDER="${IMPORT_TRANSFER_ORDER:-name}"
 IMPORT_DISKSTATS_INTERVAL="${IMPORT_DISKSTATS_INTERVAL:-30}"
 # Each run decides on its own whether it takes the dump an earlier run
 # received (import_reuse_dump): never written to .env, since the last pass
@@ -3273,6 +3279,10 @@ import_inspect_remote() {
     fi
     if [[ ! "${IMPORT_DISKSTATS_INTERVAL:-30}" =~ ^[0-9]{1,3}$ ]] || [ "${IMPORT_DISKSTATS_INTERVAL:-30}" -gt 300 ]; then
         echo "ERROR: IMPORT_DISKSTATS_INTERVAL must be an integer from 0 to 300" >&2
+        exit 1
+    fi
+    if [ "${IMPORT_TRANSFER_ORDER:-name}" != disk ] && [ "${IMPORT_TRANSFER_ORDER:-name}" != name ]; then
+        echo "ERROR: IMPORT_TRANSFER_ORDER must be disk or name" >&2
         exit 1
     fi
     if [ ! -f "$IMPORT_EXPORTER" ]; then
