@@ -2000,11 +2000,14 @@ kvs_collect_entries() {
 }
 
 kvs_fill_entry_sizes() {
-    local i rel
+    local i rel size_kb
     for i in "${!ENTRY_PATHS[@]}"; do
         rel=${ENTRY_PATHS[i]}
         if [ "$MEASURE_PER_ENTRY" = yes ] && [ -n "${MEASURE_ENTRY_KB[$rel]+set}" ]; then
-            ENTRY_MB[i]=$((MEASURE_ENTRY_KB[$rel] / 1024))
+            # Bash 4.2 parses a subscript in arithmetic a second time.
+            # Keep arbitrary path characters out of that expression.
+            size_kb=${MEASURE_ENTRY_KB[$rel]}
+            ENTRY_MB[i]=$((size_kb / 1024))
         elif [ "${ENTRY_KIND[i]}" = debuglog ]; then
             ENTRY_MB[i]=$(kvs_file_mb "$SITE_DIR/$rel")
         elif [ "$MEASURE_PER_ENTRY" = yes ] && [ "${ENTRY_KIND[i]}" != named ]; then
