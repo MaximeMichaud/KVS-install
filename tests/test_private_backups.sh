@@ -55,6 +55,38 @@ grep -Fxq 'different archive' "$store/$id/week 1.tar.gz"
 cp -p "$sandbox/original" "$store/$id/week 1.tar.gz"
 printf 'other data' > "$old/second.tar.gz"
 printf 'Deny from all' > "$old/.htaccess"
+
+# Fail just the directory flush after publication. A verified file alone
+# is insufficient when the two directories live on different filesystems.
+cat > "$sandbox/fail-sync.php" <<'PHP'
+<?php
+function fsync($stream): bool {
+    return stream_get_meta_data($stream)['uri'] !== getenv('FAIL_SYNC');
+}
+PHP
+fail_sync() {
+    local path=$1
+    shift
+    if FAIL_SYNC="$path" php -n -d disable_functions=fsync -d auto_prepend_file="$sandbox/fail-sync.php" \
+        "$@" > "$sandbox/error" 2>&1; then
+        echo 'Expected an unsuccessful directory sync to stop the move.' >&2
+        exit 1
+    fi
+    grep -Fq 'directory' "$sandbox/error"
+}
+move=("$root/docker/init/lib/private-backups.php" "$site" "$store")
+fail_sync "$store/$id" "${move[@]}"
+[ -f "$store/.pending" ]
+[ "$(folder)" = "$old/" ]
+cmp "$old/week 1.tar.gz" "$sandbox/original"
+# The new setting can already be visible. Retrying must flush it as well.
+for _ in 1 2; do
+    fail_sync "${cfg%/*}" "${move[@]}"
+    [ -f "$store/.pending" ]
+    [ "$(folder)" = "$store/$id" ]
+    cmp "$old/week 1.tar.gz" "$sandbox/original"
+    grep -Fxq 'other data' "$old/second.tar.gz"
+done
 migrate
 [ "$(folder)" = "$store/$id" ]
 [ ! -f "$store/.pending" ] && [ -f "$old/.htaccess" ]
@@ -89,6 +121,20 @@ new=$(folder)
 [ "$(stat -c %a "$new")" = 700 ]
 cmp "$sandbox/original" "$new/week 1.tar.gz"
 php -n -r 'exit(array_keys(unserialize(file_get_contents($argv[1]))) === ["backup_folder"] ? 0 : 1);' "$cfg"
+
+# An interrupted rollback must also leave all private originals intact.
+back=("$root/cli/internal/upgrade/private_backups.php" return "$site" "$store")
+fail_sync "$old" "${back[@]}"
+[ "$(folder)" = "$new" ]
+cmp "$new/week 1.tar.gz" "$sandbox/original"
+fail_sync "${cfg%/*}" "${back[@]}"
+[ "$(folder)" = "$old" ]
+[ -f "$store/.pending" ]
+cmp "$new/week 1.tar.gz" "$sandbox/original"
+migrate
+[ "$(folder)" = "$new" ]
+[ ! -f "$store/.pending" ]
+cmp "$new/week 1.tar.gz" "$sandbox/original"
 for compose in docker-compose.yml multi-site/docker-compose.site.yml.template; do
     docker compose --env-file "$root/docker/.env.example" -f "$root/docker/$compose" \
         --profile setup config --format json | jq -e '

@@ -11,7 +11,7 @@ name: kvsctl
 # docker/.env.example, another reads the entrypoints of the PHP-FPM and
 # cron images; and a test runs the publish check of the release workflow
 # on the compose file, the lock and .github/release.env, through
-# release-images.sh.
+# release-images.sh. The backup tests run the PHP migration from kvs-init.
 on:
   push:
     paths:
@@ -22,6 +22,7 @@ on:
       - "docker/.env.example"
       - "docker/php/docker-entrypoint.sh"
       - "docker/cron/docker-entrypoint.sh"
+      - "docker/init/lib/private-backups.php"
       - ".github/release.env"
       - ".github/scripts/release-images.sh"
   pull_request:
@@ -68,6 +69,15 @@ jobs:
       # compose, so the step before them wants it.
       - name: docker compose
         run: docker compose version
+      # The backup tests skip on developer machines without PHP 8.1+.
+      # Require the same filesystem operations as the init helper in CI.
+      - name: PHP for the backup migration tests
+        run: |
+          if ! command -v php >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends php-cli
+          fi
+          php -n -r 'exit(function_exists("fsync") ? 0 : 1);'
       - name: test
         env:
           KVSCTL_COMPOSE_PARITY: "1"

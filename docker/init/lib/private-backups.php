@@ -17,6 +17,18 @@ function requireState(bool $ok, string $message): void
     }
 }
 
+// A file sync alone does not persist the name created by link or rename.
+// Repeat these barriers on resume, even when the names are already visible.
+function syncDirectory(string $path): void
+{
+    $dir = fopen($path, 'rb');
+    try {
+        requireState(fsync($dir), 'Cannot persist a backup directory.');
+    } finally {
+        fclose($dir);
+    }
+}
+
 function replaceSettings(string $file, string $bytes): void
 {
     $tmp = $file . '.' . bin2hex(random_bytes(12));
@@ -25,6 +37,7 @@ function replaceSettings(string $file, string $bytes): void
         requireState(fwrite($out, $bytes) === strlen($bytes) && fsync($out), 'Cannot persist backup settings.');
         fclose($out);
         rename($tmp, $file);
+        syncDirectory(dirname($file));
     } finally {
         if (is_file($tmp)) {
             unlink($tmp);
@@ -50,10 +63,11 @@ function verifiedCopy(string $source, string $target): void
         try {
             $in = fopen($source, 'rb');
             $written = stream_copy_to_stream($in, $out);
-            requireState($written === fstat($in)['size'] && fsync($out), 'Incomplete backup copy.');
+            requireState($written === fstat($in)['size'], 'Incomplete backup copy.');
             fclose($in);
-            fclose($out);
             touch($tmp, filemtime($source));
+            requireState(fsync($out), 'Cannot persist the backup copy.');
+            fclose($out);
             // Publish without replacing an existing file.
             link($tmp, $target);
         } finally {
@@ -120,14 +134,20 @@ function migrateBackups(string $site, string $store): void
     $dest = "$store/$id";
     requireState(!$managed || $dest === $folder, 'Private backup migration state does not match this site.');
     checkDirectory($dest);
+    syncDirectory($store);
     foreach ($archives as $name) {
         verifiedCopy("$old/$name", "$dest/$name");
     }
+    syncDirectory($dest);
     if (!$managed) {
+        syncDirectory("$data/plugins");
+        syncDirectory($data);
         requireState(($raw === null && !file_exists($file)) || ($raw !== null && file_get_contents($file) === $raw),
             'Backup settings changed during migration. Stop PHP and cron before retrying.');
         $config['backup_folder'] = $dest;
         replaceSettings($file, serialize($config));
+    } else {
+        syncDirectory($plugin);
     }
     foreach ($archives as $name) {
         clearstatcache();
@@ -136,7 +156,11 @@ function migrateBackups(string $site, string $store): void
             'An archive changed during migration. Both copies were kept. Stop PHP and cron before retrying.');
         unlink("$old/$name");
     }
+    if ($archives) {
+        syncDirectory($old);
+    }
     unlink($pending);
+    syncDirectory($store);
     printf("Backup plugin moved to private storage. Verified %d files.\n", count($archives));
 }
 
