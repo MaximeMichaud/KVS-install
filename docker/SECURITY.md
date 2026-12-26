@@ -90,18 +90,55 @@ mounted in both PHP and cron. The Nginx container has no backup volume.
 Before setup or migration, make a separate, verified copy of the archives
 and of `admin/data/plugins/backup/data.dat`. Allow space for the second
 copy. Stop backup jobs and put the site in maintenance during the move.
-Update the Compose file and images together, including the per-site Compose
-file of each existing multi-site installation. Check that `kvs-init`,
-`php-fpm` and `cron` mount the same volume at `/var/lib/kvs-backups`.
-For an existing Docker site with the updated images, run only the migration
-step from its Compose directory. A full setup runs it automatically.
+
+#### Single-site Docker managed by kvsctl
+
+If the site still runs a source checkout, either use the source procedure
+below or [adopt the installation](../cli/README.md#taking-over-a-stack)
+once before the upgrade. A site already managed by `kvsctl` must stay on
+the signed upgrade path.
+
+For an upgrade to 26.12.0, run `kvsctl update-cli` first, then review
+`kvsctl check`. When ready, run `kvsctl upgrade`. After the new stack
+passes its health checks, the upgrade stops Nginx, PHP-FPM and cron while
+it copies and verifies the default archives. A large folder can extend
+the outage. The upgrade can finish with a warning if the move fails.
+
+Run `kvsctl private-backups --check` to check the folder from PHP-FPM and
+cron, then `kvsctl doctor`. If a custom path points into the web root,
+choose private storage in the plugin and move the files separately.
+If the automatic move is incomplete, fix the reported
+problem and run `kvsctl private-backups`, then repeat both checks. If
+the services could not restart and the journal is still open, follow
+the instructions from `kvsctl recover` first.
+
+A manual rollback to an older stack without the volume can put the
+archives back in `admin/data/backup`. Before confirming, ensure that
+the old configuration also blocks HTTP access to that directory. Keep
+the separate copy until you have verified the archives after rollback.
+
+#### Docker from source and multi-site Docker
+
+Update the Compose file and images together. For each additional site,
+merge `docker/multi-site/docker-compose.site.yml.template` into its own
+Compose file, keeping its project name, volumes and local overrides.
+Check that `kvs-init`, `php-fpm` and `cron` mount the same volume at
+`/var/lib/kvs-backups` within each project. Never share it between sites.
+
+For an existing site, run the following in its Compose directory. Repeat
+for the primary site and every additional site. A full setup runs the
+migration automatically.
 
 ```bash
-docker compose --profile setup config --quiet
-docker compose stop cron nginx php-fpm
-docker compose --profile setup run --rm --no-deps \
-  --entrypoint /init/docker-entrypoint.d/65-private-backups.sh kvs-init
-docker compose up -d --no-deps --force-recreate php-fpm cron nginx
+(
+  set -e
+  docker compose --profile setup config --quiet
+  docker compose --profile setup build nginx php-fpm cron kvs-init
+  docker compose stop cron nginx php-fpm
+  docker compose --profile setup run --rm --no-deps \
+    --entrypoint /init/docker-entrypoint.d/65-private-backups.sh kvs-init
+  docker compose up -d --no-deps --force-recreate php-fpm cron nginx
+)
 ```
 
 If migration fails, leave the services stopped and resolve the reported
