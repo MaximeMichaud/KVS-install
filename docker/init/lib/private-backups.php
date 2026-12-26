@@ -54,6 +54,19 @@ function checkDirectory(string $path): void
     requireState(realpath($path) === $path && is_writable($path), 'Backup directory is not writable.');
 }
 
+// A process killed during a copy leaves its unfinished file behind: .copy- in
+// the volume, or .return- in the site when kvsctl was bringing the archives
+// back for an older version. The archive it was made from is still in place, so
+// the file only takes space, and must never pass for an archive.
+function dropUnfinished(string $dir, string $kind): void
+{
+    foreach (new FilesystemIterator($dir) as $entry) {
+        if (preg_match("/^\\.$kind-[0-9a-f]{24}$/D", $entry->getFilename())) {
+            unlink($entry->getPathname());
+        }
+    }
+}
+
 function verifiedCopy(string $source, string $target): void
 {
     requireState(!is_link($target), 'Unexpected link in the backup volume.');
@@ -119,11 +132,13 @@ function migrateBackups(string $site, string $store): void
     if (file_exists($old) || is_link($old)) {
         requireState(realpath($old) === $old && is_dir($old), 'Unexpected default backup directory.');
         foreach (new FilesystemIterator($old) as $entry) {
-            requireState(!$entry->isLink() && $entry->isFile(), 'Unexpected non-file in the default backup directory.');
-            if ($entry->getFilename() !== '.htaccess') {
-                $archives[] = $entry->getFilename();
+            requireState(!$entry->isLink() && $entry->isFile(), 'admin/data/backup holds a folder or a link. Move it elsewhere before continuing.');
+            $name = $entry->getFilename();
+            if ($name !== '.htaccess' && !preg_match('/^\.return-[0-9a-f]{24}$/D', $name)) {
+                $archives[] = $name;
             }
         }
+        dropUnfinished($old, 'return');
     }
 
     if (!file_exists($pending)) {
@@ -134,6 +149,7 @@ function migrateBackups(string $site, string $store): void
     $dest = "$store/$id";
     requireState(!$managed || $dest === $folder, 'Private backup migration state does not match this site.');
     checkDirectory($dest);
+    dropUnfinished($dest, 'copy');
     syncDirectory($store);
     foreach ($archives as $name) {
         verifiedCopy("$old/$name", "$dest/$name");

@@ -947,11 +947,13 @@ func preflightProblem(s dockerx.ContainerState, now time.Time) string {
 // fails before anything changed. active is nil when compose could not list
 // the services, and every image then counts; coming is nil when the
 // services of the target could not be told, and the ones compose runs now
-// count.
+// count. The image of kvs-init counts when the upgrade moves the archives of
+// the backup plugin, the one thing an upgrade runs it for.
 func (r *Runner) planImages(ctx context.Context, plan *Plan, running map[string]dockerx.ServiceImage, active, coming map[string]bool) {
 	local, _ := r.Docker.LocalDiffIDs(ctx)
 	for _, img := range plan.Images {
-		item := PlanImage{Image: img, Active: active == nil || active[img.Service] || coming[img.Service]}
+		item := PlanImage{Image: img, Active: active == nil || active[img.Service] || coming[img.Service] ||
+			(img.Service == backupMover && plan.MovesBackups && !plan.BackupsBlocked)}
 		if svc, ok := running[img.Service]; ok {
 			item.Running = svc.Image
 			for _, d := range svc.Digests {

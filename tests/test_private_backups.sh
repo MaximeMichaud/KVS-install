@@ -43,6 +43,12 @@ write_config "$old/"
 ln -s "$sandbox/original" "$old/unrelated"
 refuse 'link in backup folder'
 rm "$old/unrelated"
+mkdir "$old/by-hand"
+printf partial > "$old/.return-0123456789abcdef01234567"
+refuse 'folder in backup folder'
+grep -Fq 'admin/data/backup holds a folder or a link' "$sandbox/error"
+[ -f "$old/.return-0123456789abcdef01234567" ]
+rmdir "$old/by-hand"
 
 # A retry after a partial copy must not clobber an unrelated archive.
 id=0123456789abcdef0123456789abcdef
@@ -87,7 +93,16 @@ for _ in 1 2; do
     cmp "$old/week 1.tar.gz" "$sandbox/original"
     grep -Fxq 'other data' "$old/second.tar.gz"
 done
+# A killed copy leaves its unfinished file on either side. A retry removes
+# both and takes neither for an archive. Other hidden files are archives.
+printf partial > "$store/$id/.copy-0123456789abcdef01234567"
+printf partial > "$old/.return-0123456789abcdef01234567"
+printf 'hidden data' > "$old/.return-kept"
 migrate
+[ ! -e "$store/$id/.copy-0123456789abcdef01234567" ]
+[ ! -e "$old/.return-0123456789abcdef01234567" ]
+[ ! -e "$store/$id/.return-0123456789abcdef01234567" ]
+grep -Fxq 'hidden data' "$store/$id/.return-kept"
 [ "$(folder)" = "$store/$id" ]
 [ ! -f "$store/.pending" ] && [ -f "$old/.htaccess" ]
 [ ! -e "$old/week 1.tar.gz" ] && [ ! -e "$old/second.tar.gz" ]

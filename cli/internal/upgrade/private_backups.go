@@ -87,6 +87,9 @@ type backupUsage struct {
 	Files int   `json:"files"`
 	Bytes int64 `json:"bytes"`
 	Free  int64 `json:"free"`
+	// Held is what a copy to this side that was cut short left here: the
+	// next one keeps it or removes it first, so it needs no new room.
+	Held int64 `json:"held"`
 }
 
 func (u backupUsage) String() string {
@@ -132,11 +135,11 @@ func (r *Runner) inspectBackups(ctx context.Context) (*pluginBackups, error) {
 	defer cancel()
 	out, err := r.backupHelper(ctx, "php-fpm", "inspect")
 	if err != nil {
-		return nil, fmt.Errorf("the settings of the backup plugin could not be read: %s", backupReason(err))
+		return nil, fmt.Errorf("the folder of the backup plugin could not be examined: %s", backupReason(err))
 	}
 	var found pluginBackups
 	if err := json.Unmarshal([]byte(out), &found); err != nil {
-		return nil, fmt.Errorf("the settings of the backup plugin could not be read: %w", err)
+		return nil, fmt.Errorf("the folder of the backup plugin could not be examined: %w", err)
 	}
 	return &found, nil
 }
@@ -247,7 +250,7 @@ func (r *Runner) moveArchives(ctx context.Context, j *instance.Journal) (done st
 	if !slices.ContainsFunc(j.Pins, func(pin string) bool { return samePin(pin, image) }) {
 		return "", fmt.Errorf("compose runs %s for %s, which is not the image %s pins: only that one is known to move the archives", image, backupMover, j.To)
 	}
-	if err := roomFor(found.Site.Bytes, found.Store.Free, "the kvs-backups volume"); err != nil {
+	if err := roomFor(found.Site.Bytes-found.Store.Held, found.Store.Free, "the kvs-backups volume"); err != nil {
 		return "", err
 	}
 	if err := r.ensureImages(ctx, []string{image}); err != nil {
@@ -299,7 +302,7 @@ func (r *Runner) resumeSite(ctx context.Context, j *instance.Journal) error {
 
 // roomFor refuses a copy that would not leave backupRoom free.
 func roomFor(bytes, free int64, where string) error {
-	if bytes == 0 || free >= bytes+backupRoom {
+	if bytes <= 0 || free >= bytes+backupRoom {
 		return nil
 	}
 	return fmt.Errorf("%s has %s free, and the copy of the archives takes %s and leaves %s free: free some space, or remove old archives in the plugin", where, humanBytes(free), humanBytes(bytes), humanBytes(backupRoom))
@@ -405,7 +408,7 @@ func (r *Runner) backupsToReturn(ctx context.Context, state *instance.State, pre
 	case found.Missing:
 		return nil, refuse(fmt.Sprintf("the plugin is set to %s, which the volume does not hold: restore the kvs-backups volume of this site, or choose another folder in the plugin", found.Folder))
 	}
-	if err := roomFor(found.Store.Bytes, found.Site.Free, "the filesystem of the site"); err != nil {
+	if err := roomFor(found.Store.Bytes-found.Site.Held, found.Site.Free, "the filesystem of the site"); err != nil {
 		return nil, refuse(err.Error())
 	}
 	return found, nil
@@ -495,7 +498,12 @@ func (r *Runner) planBackups(plan *Plan, compose []byte) {
 		return
 	}
 	for _, e := range entries {
-		if info, err := e.Info(); err == nil && info.Mode().IsRegular() && e.Name() != ".htaccess" {
+		info, err := e.Info()
+		switch {
+		case err != nil:
+		case !info.Mode().IsRegular():
+			plan.BackupsBlocked = true
+		case e.Name() != ".htaccess":
 			plan.BackupArchives++
 			plan.BackupBytes += info.Size()
 		}
@@ -508,10 +516,12 @@ func (p *Plan) BackupsMove() string {
 	switch {
 	case !p.MovesBackups:
 		return ""
+	case p.BackupsBlocked:
+		return fmt.Sprintf("the KVS backup plugin will not move to its private volume: %s holds a folder or a link; move it elsewhere before the upgrade, or run 'kvsctl private-backups' once it is gone", siteBackups)
 	case p.BackupArchives == 0:
 		return "the KVS backup plugin moves to its private volume once the new version is healthy; the site has no archive to copy, its services stop for a moment"
 	}
-	return fmt.Sprintf("%s of the KVS backup plugin move from %s to a private volume once the new version is healthy; the site is down while they are copied", backupUsage{Files: p.BackupArchives, Bytes: p.BackupBytes}, siteBackups)
+	return fmt.Sprintf("%s of the KVS backup plugin move from %s to a private volume once the new version is healthy; the site is down while they are copied, and they stay where they are when the volume has no room for the copy and %s more", backupUsage{Files: p.BackupArchives, Bytes: p.BackupBytes}, siteBackups, humanBytes(backupRoom))
 }
 
 // PrivateBackups moves the archives of the backup plugin to the private

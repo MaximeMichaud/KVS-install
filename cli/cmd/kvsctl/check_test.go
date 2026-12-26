@@ -155,7 +155,7 @@ func TestPrintPlanAnnouncesTheMoveOfThePluginBackups(t *testing.T) {
 		t.Errorf("a plan that moves nothing:\n%s", text)
 	}
 	plan.MovesBackups, plan.BackupArchives, plan.BackupBytes = true, 2, 3_000_000
-	want := "Archives     2 archives (3 MB) of the KVS backup plugin move from admin/data/backup to a private volume once the new version is healthy; the site is down while they are copied\n"
+	want := "Archives     2 archives (3 MB) of the KVS backup plugin move from admin/data/backup to a private volume once the new version is healthy; the site is down while they are copied, and they stay where they are when the volume has no room for the copy and 1.07 GB more\n"
 	if text := show(); !strings.Contains(text, want) {
 		t.Errorf("the plan lacks\n%s\nin\n%s", want, text)
 	}

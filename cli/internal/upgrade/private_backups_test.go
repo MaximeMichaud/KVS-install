@@ -253,9 +253,36 @@ func (b *backupSite) noDowntime() {
 	if n := b.count("compose stop"); n != 0 {
 		b.t.Errorf("the site was stopped %d times", n)
 	}
-	if b.held(privateStack, backupMover) {
-		b.t.Error("the image of kvs-init was pulled for nothing")
+}
+
+// moverPulled checks whether the image of kvs-init is on the machine: only
+// an upgrade that announces the move needs it.
+func (b *backupSite) moverPulled(want bool) {
+	b.t.Helper()
+	if got := b.held(privateStack, backupMover); got != want {
+		b.t.Errorf("the image of kvs-init is on the machine: %t, want %t", got, want)
 	}
+}
+
+// moverPlanned checks that the plan counts the image of kvs-init with the
+// downloads it announces, or leaves it out.
+func (b *backupSite) moverPlanned(plan *Plan, want bool) {
+	b.t.Helper()
+	got := slices.ContainsFunc(plan.ImagesToPull, func(i PlanImage) bool { return i.Service == backupMover })
+	if got != want {
+		b.t.Errorf("the plan pulls the image of kvs-init: %t, want %t", got, want)
+	}
+}
+
+// cutAt leaves what a move killed during a copy leaves: its record, the
+// archives already copied, and an unfinished file.
+func (b *backupSite) cutAt(copied map[string]string, unfinished string) {
+	id := strings.Repeat("0123456789abcdef", 2)
+	b.write(filepath.Join(b.store, ".pending"), id)
+	for name, content := range copied {
+		b.write(filepath.Join(b.store, id, name), content)
+	}
+	b.write(filepath.Join(b.store, id, ".copy-"+strings.Repeat("0a", 12)), unfinished)
 }
 
 // noticed checks that the operator was told, once, a line with every text.
@@ -307,12 +334,14 @@ func TestUpgradeMovesThePluginBackups(t *testing.T) {
 	if move := plan.BackupsMove(); !strings.Contains(move, "2 archives") || !strings.Contains(move, "the site is down while they are copied") {
 		t.Errorf("the plan announces %q", move)
 	}
+	b.moverPlanned(plan, true)
 	if err := b.upgrade(r); err != nil {
 		t.Fatal(err)
 	}
 	b.back(privateStack)
 	b.inVolume(want)
 	b.up()
+	b.moverPulled(true)
 	if len(b.during) != 1 {
 		t.Errorf("the archives moved %d times, want once", len(b.during))
 	}
@@ -381,6 +410,7 @@ func TestUpgradeLeavesOtherBackupFoldersAlone(t *testing.T) {
 			b.back(privateStack)
 			b.inSite(want)
 			b.noDowntime()
+			b.moverPulled(false)
 			if got := b.folder(); got != before {
 				t.Errorf("the plugin was set to %s, and is now set to %s", before, got)
 			}
@@ -435,6 +465,8 @@ func TestMoveRefusedWithoutDowntime(t *testing.T) {
 		free     int64
 		damage   func(b *backupSite)
 		want     string
+		// blocked is set when the plan already tells the operator.
+		blocked bool
 	}{
 		"another volume in cron": {override: "cron - mount:volume:other:/var/lib/kvs-backups", want: "something else at /var/lib/kvs-backups in cron"},
 		"another site in cron":   {override: "cron - mount:bind:/srv/www:/var/www/kvs", want: "something else at /var/www/kvs in cron"},
@@ -451,7 +483,17 @@ func TestMoveRefusedWithoutDowntime(t *testing.T) {
 					b.t.Fatal(err)
 				}
 			},
-			want: "something else than files",
+			want:    "admin/data/backup holds a folder or a link",
+			blocked: true,
+		},
+		"a folder among the archives": {
+			damage: func(b *backupSite) {
+				if err := os.Mkdir(filepath.Join(b.siteDir(), "by hand"), 0o755); err != nil {
+					b.t.Fatal(err)
+				}
+			},
+			want:    "admin/data/backup holds a folder or a link",
+			blocked: true,
 		},
 		"settings of another kind": {damage: func(b *backupSite) { b.write(backupSettings, "not serialized") }, want: "check the permissions, the free space and the settings"},
 	} {
@@ -473,12 +515,18 @@ func TestMoveRefusedWithoutDowntime(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := b.runner()
+			_, plan := b.plan(r)
+			if told := strings.Contains(plan.BackupsMove(), "will not move"); told != tc.blocked {
+				t.Errorf("the plan announces %q", plan.BackupsMove())
+			}
+			b.moverPlanned(plan, !tc.blocked)
 			if err := b.upgrade(r); err != nil {
 				t.Fatal(err)
 			}
 			b.back(privateStack)
 			b.up()
 			b.noDowntime()
+			b.moverPulled(!tc.blocked)
 			b.noticed(tc.want, "none was lost", "kvsctl private-backups")
 			after, err := os.ReadFile(settings)
 			if err != nil || string(after) != string(before) {
@@ -491,6 +539,54 @@ func TestMoveRefusedWithoutDowntime(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A copy killed part way took room: the next move keeps the archives it
+// copied, removes the unfinished one, and asks room for what is left alone.
+func TestMoveNeedsRoomForWhatIsLeft(t *testing.T) {
+	for name, short := range map[string]int64{"just enough": 0, "a byte short": 1} {
+		t.Run(name, func(t *testing.T) {
+			b, want := seeded(t, withVolume(privateStack))
+			b.cutAt(map[string]string{"42": want["42"]}, "first")
+			b.free = gib + int64(len(want["week 1.tar.gz"])-len("first")) - short
+			if err := b.upgrade(b.runner()); err != nil {
+				t.Fatal(err)
+			}
+			b.back(privateStack)
+			b.up()
+			if short > 0 {
+				b.inSite(want)
+				b.noticed("free some space")
+				return
+			}
+			b.inVolume(want)
+		})
+	}
+}
+
+// The same on the way back, for a rollback killed while it copied.
+func TestRollbackNeedsRoomForWhatIsLeft(t *testing.T) {
+	b, want := upgraded(t)
+	b.write(filepath.Join(b.store, ".pending"), filepath.Base(b.folder()))
+	b.write(filepath.Join(siteBackups, "42"), want["42"])
+	b.write(filepath.Join(siteBackups, ".return-"+strings.Repeat("0a", 12)), "first")
+	left := gib + int64(len(want["week 1.tar.gz"])-len("first"))
+	b.free = left - 1
+	if err := b.rollback(b.runner()); err == nil || !strings.Contains(err.Error(), "free some space") {
+		t.Fatalf("a rollback without room ended with %v", err)
+	}
+	b.back(privateStack)
+	if len(b.during) != 0 {
+		t.Error("the archives moved without room for them")
+	}
+	b.free = left
+	b.fresh()
+	if err := b.rollback(b.runner()); err != nil {
+		t.Fatal(err)
+	}
+	b.back(oldStack)
+	b.inSite(want)
+	b.up()
 }
 
 // conflict leaves an unfinished move whose folder holds another archive
@@ -772,6 +868,7 @@ func TestInitStepFinishesACutReturn(t *testing.T) {
 			private := b.folder()
 			b.write(filepath.Join(b.store, ".pending"), filepath.Base(private))
 			b.write(filepath.Join(siteBackups, "week 1.tar.gz"), want["week 1.tar.gz"])
+			b.write(filepath.Join(siteBackups, ".return-"+strings.Repeat("0a", 12)), "second")
 			if switched {
 				b.write(filepath.Join(siteBackups, "42"), want["42"])
 				b.configure(b.siteDir())

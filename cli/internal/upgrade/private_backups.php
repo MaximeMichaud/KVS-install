@@ -39,6 +39,9 @@ function pluginSettings(string $site, string $store): array
     return ['file' => $file, 'raw' => $raw, 'config' => $config, 'folder' => $folder, 'place' => $place];
 }
 
+// The unfinished copy of a move or of a return that was cut short.
+const UNFINISHED = '/^\.(?:copy|return)-[0-9a-f]{24}$/D';
+
 // The archives of a folder, name to size. The access file KVS writes and the
 // unfinished copies of a move or a return cut short are not archives.
 function archives(string $dir): array
@@ -47,19 +50,33 @@ function archives(string $dir): array
     if (!file_exists($dir) && !is_link($dir)) { return $found; }
     need(realpath($dir) === $dir && is_dir($dir), 'a backup folder is not a plain directory');
     foreach (new FilesystemIterator($dir) as $entry) {
-        need(!$entry->isLink() && $entry->isFile(), 'a backup folder holds something else than files');
+        need(!$entry->isLink() && $entry->isFile(), (str_ends_with($dir, '/admin/data/backup') ? 'admin/data/backup' : 'the private folder of the plugin')
+            . ' holds a folder or a link: move it elsewhere');
         $name = $entry->getFilename();
-        if ($name !== '.htaccess' && !preg_match('/^\.(?:copy|return)-[0-9a-f]{24}$/D', $name)) {
+        if ($name !== '.htaccess' && !preg_match(UNFINISHED, $name)) {
             $found[$name] = $entry->getSize();
         }
     }
     return $found;
 }
 
-function usage(string $dir, string $filesystem): array
+// What a copy cut short left in its target: the archives already there, which
+// the next one keeps, and an unfinished file, which it removes first. Neither
+// needs new room.
+function held(string $source, string $target): int
+{
+    if ($source === '' || !is_dir($target)) { return 0; }
+    $bytes = array_sum(array_intersect_assoc(archives($target), archives($source)));
+    foreach (new FilesystemIterator($target) as $entry) {
+        if (preg_match(UNFINISHED, $entry->getFilename())) { $bytes += $entry->getSize(); }
+    }
+    return $bytes;
+}
+
+function usage(string $dir, string $other, string $filesystem): array
 {
     $found = $dir === '' ? [] : archives($dir);
-    return ['files' => count($found), 'bytes' => array_sum($found),
+    return ['files' => count($found), 'bytes' => array_sum($found), 'held' => held($other, $dir),
         'free' => is_dir($filesystem) ? (int) disk_free_space($filesystem) : 0];
 }
 
@@ -183,14 +200,19 @@ try {
     if ($mode === 'inspect') {
         $plugin = pluginSettings($site, $store);
         $private = $plugin['place'] === 'private';
+        $old = $plugin['place'] === 'custom' ? '' : "$site/admin/data/backup";
+        $id = is_file("$store/.pending") ? file_get_contents("$store/.pending") : '';
+        // The folder of the plugin, or the one an unfinished move was filling.
+        $folder = $private ? $plugin['folder']
+            : ($old !== '' && preg_match('/^[0-9a-f]{32}$/D', $id) ? "$store/$id" : '');
         echo json_encode([
             'plugin' => is_file("$site/admin/plugins/backup/backup.php"),
             'place' => $plugin['place'],
             'folder' => $plugin['folder'],
             'missing' => $private && !is_dir($plugin['folder']),
             'pending' => file_exists("$store/.pending"),
-            'site' => usage($plugin['place'] === 'custom' ? '' : "$site/admin/data/backup", "$site/admin/data"),
-            'store' => usage($private ? $plugin['folder'] : '', $store),
+            'site' => usage($old, $folder, "$site/admin/data"),
+            'store' => usage($folder, $old, $store),
         ]);
     } elseif ($mode === 'access') {
         $folder = $argv[4];

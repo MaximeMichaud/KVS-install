@@ -377,7 +377,10 @@ type Plan struct {
 	// backup plugin in a private volume and the site has them in the default
 	// folder, under the web root. BackupArchives and BackupBytes are what the
 	// host counts there.
+	// BackupsBlocked is set when that folder holds something else than files:
+	// the move refuses it, and leaves the archives there.
 	MovesBackups   bool
+	BackupsBlocked bool
 	BackupArchives int
 	BackupBytes    int64
 	// TrackedFiles is how many release files the snapshot records.
