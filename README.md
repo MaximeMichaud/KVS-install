@@ -249,8 +249,14 @@ still isolates phpMyAdmin in a separate PHP-FPM pool for existing installations.
 
 Set `KVS_ADMIN_ALLOWLIST` in the single-site Docker configuration to restrict
 the panel to stable client IP addresses. The KVS backup plugin uses a private
-per-site Docker volume for its default backup folder. Read the
-[upgrade and backup instructions](docker/SECURITY.md#kvs-administration-and-backups)
+per-site Docker volume for its default backup folder. Keep this volume with
+the plugin settings when you back up or restore the site.
+
+From 26.12.0, a managed single-site upgrade moves the archives after the
+new stack passes its health checks. The site is unavailable during the copy.
+Run `kvsctl private-backups --check` afterwards. Source installations and
+additional Docker sites need a separate migration step. Read the
+[upgrade and backup instructions](docker/SECURITY.md#move-existing-docker-backups)
 before updating an existing site, moving a site or removing any volumes.
 
 ### Standalone Installation
