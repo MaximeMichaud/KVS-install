@@ -90,8 +90,9 @@ check_acme_certificate() { :; }
 /root/.acme.sh/acme.sh() {
   case $1 in
     --issue)
+      # acme.sh 3.1.8 and later exit 1 on --keylength ec-256 without --force.
       [[ $# == 9 && $2 == -d && $3 == "$DOMAIN" && $4 == -w && $5 == /var/www/_letsencrypt &&
-         $6 == --keylength && $7 == ec-256 && $8 == --server && $9 == "$expected_provider" ]] || exit 65
+         $6 == --keylength && $7 == ec-384 && $8 == --server && $9 == "$expected_provider" ]] || exit 65
       echo issuance ;;
     --install-cert) return 0 ;;
     *) exit 65 ;;
