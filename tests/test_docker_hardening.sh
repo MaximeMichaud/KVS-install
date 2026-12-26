@@ -2283,7 +2283,7 @@ test_reconfigure_issues_the_exact_requested_sans_and_installs() {
 
     run_reconfigure_case "$apex_case" example.com
     assert_file_contains "$apex_case/docker-calls.log" \
-        "exec kvs-acme acme.sh --issue -d example.com --webroot /var/www/_letsencrypt --keylength ec-256 --accountemail admin@example.com -d www.example.com --server letsencrypt"
+        "exec kvs-acme acme.sh --issue -d example.com --webroot /var/www/_letsencrypt --keylength ec-384 --accountemail admin@example.com -d www.example.com --server letsencrypt"
     assert_file_contains "$apex_case/docker-calls.log" \
         "exec kvs-acme acme.sh --install-cert -d example.com --ecc"
     assert_file_contains "$apex_case/output.log" "Reconfiguration Complete"
@@ -2297,7 +2297,7 @@ test_reconfigure_issues_the_exact_requested_sans_and_installs() {
 
     run_reconfigure_case "$subdomain_case" 7.0.2.example.org
     assert_file_contains "$subdomain_case/docker-calls.log" \
-        "exec kvs-acme acme.sh --issue -d 7.0.2.example.org --webroot /var/www/_letsencrypt --keylength ec-256 --accountemail admin@example.com --server letsencrypt"
+        "exec kvs-acme acme.sh --issue -d 7.0.2.example.org --webroot /var/www/_letsencrypt --keylength ec-384 --accountemail admin@example.com --server letsencrypt"
     assert_file_not_contains "$subdomain_case/docker-calls.log" "www.7.0.2.example.org"
     assert_file_contains "$subdomain_case/docker-calls.log" \
         "exec kvs-acme acme.sh --install-cert -d 7.0.2.example.org --ecc"

@@ -94,8 +94,8 @@ BUILD_BASES=(
 # one line per series setup.sh offers (MARIADB_LTS_VERSIONS), each on the
 # newest patch tag of its series: a stack keeps its series across releases,
 # so a series missing here is a stack no release can upgrade. acme stays on
-# 3.1.7: from 3.1.8 on, acme.sh refuses the ec-256 key setup.sh and
-# reconfigure.sh ask for, so that bump has to come with their key type.
+# 3.1.7: from 3.1.8 on, acme.sh moves the ec-256 certificates of existing
+# stacks to a new ec-384 key when it renews them, so try a renewal first.
 RUNTIME_IMAGES=(
     "caddy	-	caddy:2-alpine"
     "mariadb	11.4	mariadb:11.4.14"

@@ -8037,11 +8037,14 @@ configure_direct_acme_certificate() {
     sleep 3
     echo "Issuing SSL certificate for $DOMAIN..."
 
+    # The compose file names no acme.sh version, and 3.1.8 and later refuse
+    # ec-256 without --force: a rerun on a valid certificate would fail. Every
+    # version takes ec-384 and still skips a certificate that is not due.
     acme_args=(
         acme.sh --issue
         -d "$DOMAIN"
         --webroot /var/www/_letsencrypt
-        --keylength ec-256
+        --keylength ec-384
         --accountemail "$EMAIL"
     )
     if include_www_for_domain; then
