@@ -4484,10 +4484,11 @@ assert_json() {
     local python
 
     shift 2
-    python=$(command -v python3) || fail "python3 is required by the JSON assertion tests"
+    # The Bash 4.2 compatibility runner has only the CentOS 7 interpreter.
+    python=$(command -v python3 || command -v python2) || fail "Python is required by the JSON assertion tests"
     "$python" - "$file" "$expression" "$@" <<'PY' || fail "structured JSON assertion failed"
-import json, sys
-with open(sys.argv[1], encoding='utf-8') as stream:
+import io, json, sys
+with io.open(sys.argv[1], encoding='utf-8') as stream:
     report = json.load(stream)
 expected = sys.argv[3:]
 assert eval(sys.argv[2]), report
