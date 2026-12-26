@@ -2157,6 +2157,9 @@ IMPORT_REMOTE_PRIVILEGES=none
 IMPORT_REMOTE_SUDO_ERROR=""
 IMPORT_REMOTE_SUDO=no
 IMPORT_REMOTE_PREFIX=()
+# The program of the ordered copy, next to this file, for the old
+# server's perl (import_ordered_copy).
+IMPORT_ORDERED_COPY_WALKER_DEFAULT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/import-ordered-copy.pl"
 
 # import_remote_path_ok <path>: paths travel through the remote shell and
 # through rsync, so they are limited to characters no shell interprets.
@@ -3752,6 +3755,166 @@ SH
     } | import_ssh "${IMPORT_REMOTE_PREFIX[@]}" sh -s
 }
 
+#################################################################
+# Ordered copy
+#################################################################
+
+# import_ordered_copy_state <destination>: the file that keeps the point
+# an ordered copy of the destination reached, next to its source marker
+# in IMPORT_MARKER_DIR. Nothing without that directory: the point then
+# lasts the run only.
+import_ordered_copy_state() {
+    [ -n "${IMPORT_MARKER_DIR:-}" ] || return 0
+    printf '%s/%s.order\n' "$IMPORT_MARKER_DIR" "$(basename -- "$1")"
+}
+
+# import_ordered_copy_point <destination> <state file>
+# Where an ordered copy of the destination starts, printed: "start" when
+# the destination is empty, the point an interrupted ordered copy recorded
+# otherwise. False when the destination holds files no ordered copy left
+# unfinished (a repeat, which one rsync carries change by change).
+import_ordered_copy_point() {
+    local destination="$1" state="$2" point=""
+
+    local entry
+    entry=$(find "$destination" -mindepth 1 -maxdepth 1 ! -name .kvs-import-source -print -quit) || return 1
+    if [ -z "$entry" ]; then
+        echo start
+        return 0
+    fi
+    [ -n "$state" ] && [ -s "$state" ] && read -r point < "$state" || return 1
+    [[ "$point" =~ ^(start|([0-9a-f]{2})+)$ ]] || return 1
+    printf '%s\n' "$point"
+}
+
+# import_ordered_copy_path <point>: the file a point names, for a message,
+# with control characters replaced.
+import_ordered_copy_path() {
+    printf '%b' "$(printf '%s' "$1" | sed 's/../\\x&/g')" | tr '\000-\037\177' '?'
+}
+
+# import_ordered_copy <walker> <site directory> <destination> <state file> <chunk files> <point> [patterns...]
+# The bulk of a transfer with one worker. The walker (import-ordered-copy.pl,
+# which perl on the old server reads from stdin; nothing is written there)
+# goes through the site in name order and sends chunks of at most <chunk
+# files> files and 1 GB as tar archives, each in the order of the blocks of
+# its files on the disk of the old server: a disk that holds millions of
+# small files reads them in one sweep per chunk instead of seeking between
+# directories. A tar here unpacks each chunk, with the modification times
+# to the nanosecond. The final rsync normalizes ownership. Each chunk is one
+# SSH session over the shared connection, and its last file goes to the
+# state file once it is in: a lost connection starts again from there
+# after the pauses of import_rsync_retry_delay, and so does the next run if
+# this one stops. Prints progress records for import_rsync_progress that
+# never go back, messages on stderr. Returns 0 once the walk reached the end
+# of the site; 3 when the ordered copy cannot go on (no perl, GNU tar or
+# block map on the old server, or a chunk failed another way), so that the
+# rsync pass copies what is left; 255 once a lost connection used its
+# attempts.
+import_ordered_copy() (
+    local walker="$1" dir="$2" destination="$3" state="$4" chunk="$5" point="$6"
+    shift 6
+    local pattern work line reason ended attempt=1 delay tries sent=0
+    local done_files=0 done_bytes=0 shown_files=0 shown_bytes=0
+    local retries="${IMPORT_TRANSFER_RETRIES:-8}" pause="${IMPORT_TRANSFER_RETRY_PAUSE:-15}"
+    local -a hex=() statuses=()
+
+    [[ "$retries" =~ ^[0-9]{1,3}$ ]] || retries=8
+    [[ "$pause" =~ ^[0-9]{1,3}$ ]] || pause=15
+    work=$(mktemp -d "${TMPDIR:-/var/tmp}/kvs-import-order.XXXXXX" 2>/dev/null || mktemp -d) || return 1
+    trap 'rm -rf -- "$work"' EXIT
+    [ -n "$state" ] || state="$work/state"
+    # The patterns and the point travel in hexadecimal: the shell of the
+    # old server splits the command line.
+    for pattern in "$@"; do
+        hex+=("$(printf '%s' "$pattern" | od -An -v -tx1 | tr -d ' \n')")
+    done
+    while :; do
+        # Recorded before the first chunk too: an interrupted chunk leaves
+        # files behind, and the next run resumes the ordered copy instead
+        # of handing a partly filled site to the rsync pass.
+        { printf '%s\n' "$point" > "$state.new" && mv -f -- "$state.new" "$state"; } || return 1
+        import_ssh "${IMPORT_REMOTE_PREFIX[@]}" perl - chunk "$dir" "$chunk" 1073741824 "$point" "${hex[@]}" < "$walker" 2> "$work/walk.err" |
+            (umask 0; LC_ALL=C tar --no-same-owner -C "$destination" -xvvf -) 2> "$work/tar.err" |
+            LC_ALL=C awk -v files="$done_files" -v bytes="$done_bytes" -v shown_files="$shown_files" -v shown_bytes="$shown_bytes" -v out="$work/count" '
+                function show() {
+                    if (files > shown_files) shown_files = files
+                    if (bytes > shown_bytes) shown_bytes = bytes
+                    printf " %.0f 0%% 0.00B/s 0:00:00 (xfr#%.0f)\n", shown_bytes, shown_files
+                    fflush()
+                }
+                # The verbose listing of tar, a line per member as it
+                # comes: regular files only, their size in the third field.
+                /^-/ {
+                    files++
+                    bytes += $3
+                    if (systime() != shown) {
+                        shown = systime()
+                        show()
+                    }
+                }
+                END {
+                    show()
+                    printf "%.0f %.0f %.0f %.0f\n", files, bytes, shown_files, shown_bytes > out
+                }
+            '
+        statuses=("${PIPESTATUS[@]}")
+        line=$(grep '^KVS-ORDER chunk ' "$work/walk.err" | tail -n 1)
+        reason=$(sed -n 's/^KVS-ORDER unsupported //p' "$work/walk.err" | head -n 1 | tr -d '\000-\037\177')
+        ended=no
+        if grep -qx 'KVS-ORDER end' "$work/walk.err"; then
+            ended=yes
+        fi
+        grep -v '^KVS-ORDER ' "$work/walk.err" >&2 || true
+        cat "$work/tar.err" >&2 || true
+        # Whatever the attempt unpacked counts as shown: the next one
+        # stays there until it copies more.
+        if [ -s "$work/count" ]; then
+            read -r _ _ shown_files shown_bytes < "$work/count" || true
+        fi
+        if [ "${statuses[0]}" -eq 0 ] && [ "${statuses[1]}" -eq 0 ] && [ "${statuses[2]}" -eq 0 ] &&
+            { [ -n "$line" ] || [ "$ended" = yes ]; }; then
+            if [ -n "$line" ]; then
+                read -r done_files done_bytes _ _ < "$work/count" || true
+                point=${line##* }
+                if [[ ! "$point" =~ ^([0-9a-f]{2})+$ ]]; then
+                    echo "  The ordered copy got an unreadable report from the old server; one rsync copies what is left." >&2
+                    return 3
+                fi
+                sent=$((sent + 1))
+            fi
+            if [ "$ended" = yes ]; then
+                printf '%s\n' "$point" > "$state"
+                return 0
+            fi
+            attempt=1
+            continue
+        fi
+        if [ "${statuses[0]}" -eq 3 ] && [ -n "$reason" ]; then
+            echo "  The old server cannot give the order of its disk ($reason); one rsync copies the site in name order." >&2
+            return 3
+        fi
+        if [ "${statuses[0]}" -eq 255 ]; then
+            if ! delay=$(import_rsync_retry_delay 255 "$attempt" "$retries" "$pause"); then
+                tries=""
+                [ "$attempt" -le 1 ] || tries=" after $attempt attempts"
+                echo "ERROR: the ordered copy lost its connection to the old server$tries; the same command resumes it after the last complete chunk" >&2
+                return 255
+            fi
+            echo "  The ordered copy lost its connection to the old server; attempt $((attempt + 1)) of $((retries + 1)) in $delay s, after the last complete chunk." >&2
+            sleep "$delay"
+            attempt=$((attempt + 1))
+            continue
+        fi
+        if [ "$sent" -eq 0 ]; then
+            echo "  The ordered copy could not run on the old server (status ${statuses[0]}, unpacking status ${statuses[1]}; see the messages above); one rsync copies the site in name order." >&2
+        else
+            echo "  The ordered copy stopped after $(import_count_text "$done_files") files (status ${statuses[0]}, unpacking status ${statuses[1]}; see the messages above); one rsync copies what is left." >&2
+        fi
+        return 3
+    done
+)
+
 # import_remote_files <site directory> <destination> <rsync yes|no> [patterns...]
 # Mirror the site files. rsync when both sides have it (resumable through
 # the partial directory, a repeat only transfers the changes), a tar
@@ -3760,7 +3923,13 @@ SH
 # mirror use incremental recursion. Parallel workers take the chunks of a
 # complete count, stored on disk in the order of the scan, one after the
 # other, and only handle their listed files (IMPORT_TRANSFER_CHUNK files at
-# most in a chunk, 20,000 by default). A lost connection to the old server
+# most in a chunk, 20,000 by default). With one worker and disk order enabled, the files of an
+# empty destination, or of one an interrupted ordered copy left, come
+# chunk by chunk in the order of their blocks on the old server's disk
+# (import_ordered_copy; IMPORT_TRANSFER_ORDER=name leaves the whole
+# transfer to the rsync in name order), and the rsync pass then checks
+# the whole site, moving no data for the files already here, copying the
+# links and what changed, applying deletions. A lost connection to the old server
 # starts the scan of a plan again from its beginning and the final mirror
 # again from what arrived, after the pauses a chunk gets (see
 # import_rsync_workers). The patterns are the exporter's
@@ -3794,6 +3963,7 @@ import_remote_files() (
     local reserve="${IMPORT_TRANSFER_RESERVE_MB:-0}" free_mb left
     local retries="${IMPORT_TRANSFER_RETRIES:-8}" pause="${IMPORT_TRANSFER_RETRY_PAUSE:-15}" attempt delay tries done_bytes done_files
     local -a independent=(-o ControlMaster=auto -o ControlPersist=300 -o Compression=no)
+    local order="${IMPORT_TRANSFER_ORDER:-name}" walker state point
     local remote_rsync=rsync detected_rsync
     local -a rsync_path=()
     local -a rsync_args=()
@@ -3809,6 +3979,10 @@ import_remote_files() (
     fi
     if [[ ! "$chunk" =~ ^[1-9][0-9]{0,6}$ ]] || [ "$chunk" -gt 1000000 ]; then
         echo "ERROR: IMPORT_TRANSFER_CHUNK must be an integer from 1 to 1000000" >&2
+        return 1
+    fi
+    if [ "$order" != disk ] && [ "$order" != name ]; then
+        echo "ERROR: IMPORT_TRANSFER_ORDER must be disk or name" >&2
         return 1
     fi
     [[ "$relay" =~ ^[1-9][0-9]{0,6}$ ]] || relay=5000
@@ -4100,6 +4274,47 @@ import_remote_files() (
             bytes=0
             files=0
         fi
+        walker="${IMPORT_ORDERED_COPY_WALKER:-$IMPORT_ORDERED_COPY_WALKER_DEFAULT}"
+        state=$(import_ordered_copy_state "$destination")
+        if [ "$jobs" -eq 1 ] && [ -z "$plan" ] && [ "$order" = disk ] && [ -r "$walker" ] &&
+            { [ -z "$totals" ] || [ "$files" -gt 0 ]; } &&
+            point=$(import_ordered_copy_point "$destination" "$state"); then
+            if [ "$point" = start ]; then
+                echo "  Copying the files in chunks of at most $(import_count_text "$chunk"), each read in the order of its blocks on the old server's disk; one rsync then checks the whole site."
+            else
+                echo "  Resuming the ordered copy after $(import_ordered_copy_path "$point"), where an earlier run stopped; one rsync then checks the whole site."
+            fi
+            rm -f -- "$work/order.progress"
+            import_ordered_copy "$walker" "$dir" "$destination" "$state" "$chunk" "$point" "${patterns[@]}" |
+                import_rsync_progress "$bytes" "$files" "" "$work/order.progress"
+            transfer_status=("${PIPESTATUS[@]}")
+            printf 'order=%s progress=%s\n' "${transfer_status[@]}" > "$error_dir/order.status"
+            if [ "${transfer_status[1]}" -ne 0 ]; then
+                echo "ERROR: ordered copy progress failed (status ${transfer_status[1]})" >&2
+                return "${transfer_status[1]}"
+            fi
+            case "${transfer_status[0]}" in
+                0)
+                    echo "  Checking the whole site with one rsync: links, directories, changes made meanwhile and deletions..."
+                    bytes=0
+                    files=0
+                    ;;
+                3)
+                    # The rsync copies what the chunks did not.
+                    if [ -s "$work/order.progress" ] && read -r done_bytes done_files < "$work/order.progress" &&
+                        [[ "$done_bytes" =~ ^[0-9]+$ ]] && [[ "$done_files" =~ ^[0-9]+$ ]]; then
+                        bytes=$((bytes > done_bytes ? bytes - done_bytes : 0))
+                        files=$((files > done_files ? files - done_files : 0))
+                    fi
+                    ;;
+                *)
+                    return "${transfer_status[0]}"
+                    ;;
+            esac
+        fi
+        # From here the rsync answers for every file, an interrupted run
+        # included: a run after it repeats the rsync.
+        [ -z "$state" ] || rm -f -- "$state"
         # With one worker this rsync is the whole transfer, and after the
         # workers it checks every file of the site, both long on a large
         # site. A lost connection starts it again after a pause: what
