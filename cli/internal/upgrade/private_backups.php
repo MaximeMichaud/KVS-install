@@ -65,10 +65,12 @@ function usage(string $dir, string $filesystem): array
 
 function toDisk(string $path): void
 {
-    $file = fopen($path, 'r+b');
-    $ok = fsync($file);
-    fclose($file);
-    need($ok, 'a file could not be written to the disk');
+    $file = fopen($path, 'rb');
+    try {
+        need(fsync($file), 'a file or directory could not be written to disk');
+    } finally {
+        fclose($file);
+    }
 }
 
 function same(string $a, string $b): bool
@@ -84,7 +86,7 @@ function replaceFile(string $path, string $bytes): void
         need(file_put_contents($tmp, $bytes) === strlen($bytes), 'a setting could not be written');
         toDisk($tmp);
         rename($tmp, $path);
-        toDisk($path);
+        toDisk(dirname($path));
     } finally {
         clearstatcache();
         if (is_file($tmp)) { unlink($tmp); }
@@ -97,16 +99,10 @@ function bringBack(string $source, string $target): void
     try {
         need(copy($source, $tmp), 'an archive could not be copied');
         touch($tmp, filemtime($source));
-        // Never over an existing file. The flush follows the link: the volume
-        // and the site can be two filesystems, and the private copy goes only
-        // once this one, its name included, survives a power cut.
+        toDisk($tmp);
+        // Publish without overwriting. The caller syncs the directory once
+        // all the copies are verified, before switching the plugin.
         link($tmp, $target);
-        try {
-            toDisk($target);
-        } catch (Throwable $error) {
-            unlink($target);
-            throw $error;
-        }
     } finally {
         clearstatcache();
         if (is_file($tmp)) { unlink($tmp); }
@@ -127,6 +123,7 @@ function returnBackups(string $site, string $store): int
     need(!$began || file_get_contents($pending) === $id, 'the record of an unfinished move names another folder');
     if (!file_exists($old) && !is_link($old)) { mkdir($old, 0700); }
     archives($old);
+    toDisk(dirname($old));
     foreach (new FilesystemIterator($old) as $entry) {
         if (preg_match('/^\.return-[0-9a-f]{24}$/D', $entry->getFilename())) { unlink($entry->getPathname()); }
     }
@@ -142,6 +139,7 @@ function returnBackups(string $site, string $store): int
         }
     }
     if (!$began) { replaceFile($pending, $id); }
+    else { toDisk($store); }
     $made = [];
     try {
         foreach ($missing as $name) {
@@ -149,6 +147,7 @@ function returnBackups(string $site, string $store): int
             $made[] = "$old/$name";
             need(same("$folder/$name", "$old/$name"), 'a copy differs from its archive');
         }
+        toDisk($old);
         need(file_get_contents($plugin['file']) === $plugin['raw'], 'the settings of the plugin changed meanwhile');
         $config = $plugin['config'];
         $config['backup_folder'] = $old;
@@ -172,8 +171,10 @@ function returnBackups(string $site, string $store): int
     foreach (new FilesystemIterator($folder) as $entry) {
         if (preg_match('/^\.copy-[0-9a-f]{24}$/D', $entry->getFilename())) { unlink($entry->getPathname()); }
     }
+    toDisk($folder);
     if (!(new FilesystemIterator($folder))->valid()) { rmdir($folder); }
     unlink($pending);
+    toDisk($store);
     return count($names);
 }
 
