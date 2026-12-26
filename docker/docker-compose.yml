@@ -25,6 +25,7 @@ services:
       - DOMAIN=${DOMAIN}
       - MODE=${MODE:-single}
       - CLOUDFLARE_ENABLED=${CLOUDFLARE_ENABLED:-false}
+      - KVS_ADMIN_ALLOWLIST=${KVS_ADMIN_ALLOWLIST:-}
       - USE_WWW=${USE_WWW:-false}
       - SSL_PROVIDER=${SSL_PROVIDER:-letsencrypt}
       - PROJECT_HTTPS_PORT=${PROJECT_HTTPS_PORT:-443}
@@ -90,6 +91,7 @@ services:
       - no-new-privileges:true
     volumes:
       - /var/www/${DOMAIN}:/var/www/kvs
+      - kvs-backups:/var/lib/kvs-backups
       - manticore-api:/var/www/manticore-api
       - phpmyadmin-data:/usr/share/phpmyadmin
       - ./php/php.ini:/usr/local/etc/php/conf.d/kvs.ini:ro
@@ -339,6 +341,7 @@ services:
       - no-new-privileges:true
     volumes:
       - /var/www/${DOMAIN}:/var/www/kvs
+      - kvs-backups:/var/lib/kvs-backups
       - ./geoip:/usr/share/geoip:ro
       - internal-tls:/run/kvs-internal-tls:ro
       - ./tls:/usr/local/lib/kvs-tls:ro
@@ -382,6 +385,7 @@ services:
     logging: *default-logging
     volumes:
       - /var/www/${DOMAIN}:/var/www/kvs
+      - kvs-backups:/var/lib/kvs-backups
       - manticore-api:/var/www/manticore-api
       - ./kvs-archive:/kvs-archive:ro
       - ./geoip:/usr/share/geoip:ro
@@ -461,4 +465,5 @@ volumes:
   nginx-includes:
   manticore-data:
   yt-dlp:
+  kvs-backups:
   php-sessions:

@@ -3777,7 +3777,7 @@ import_ensure_nginx_rewrites() {
 import_fetch_archive() {
     local destination="/var/www/$DOMAIN" stage settled
 
-    if [ "$IMPORT_CLI_PACKAGE" = true ]; then
+    if [ "${IMPORT_CLI_PACKAGE:-false}" = true ]; then
         import_extract_cli_package "$destination" || exit 1
         echo "  Site files in $destination, dump in $IMPORT_DB_DUMP"
         return
@@ -8257,7 +8257,7 @@ else
     PUBLIC_PROJECT_URL="https://${DOMAIN}${PUBLIC_HTTPS_PORT_SUFFIX}"
 fi
 echo -e "${CYAN}Website:${NC}     ${PUBLIC_PROJECT_URL}"
-echo -e "${CYAN}phpMyAdmin:${NC}  ${PUBLIC_PROJECT_URL}/phpmyadmin"
+echo -e "${CYAN}phpMyAdmin:${NC}  Web access disabled by default"
 echo -e "${CYAN}Database:${NC}    $DOMAIN"
 echo -e "${CYAN}DB User:${NC}     $DOMAIN"
 echo -e "${CYAN}Database credentials:${NC} saved in the mode-0600 .env file"

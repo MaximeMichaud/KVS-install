@@ -45,6 +45,7 @@ services:
       - DOMAIN=${DOMAIN}
       - MODE=multi
       - CLOUDFLARE_ENABLED=${CLOUDFLARE_ENABLED:-false}
+      - KVS_ADMIN_ALLOWLIST=${KVS_ADMIN_ALLOWLIST:-}
       - USE_WWW=${USE_WWW:-false}
       - SSL_PROVIDER=none
       - PROJECT_HTTPS_PORT=443
@@ -103,6 +104,7 @@ services:
       - "www.${DOMAIN}:host-gateway"
     volumes:
       - /var/www/${DOMAIN}:/var/www/kvs
+      - kvs-backups:/var/lib/kvs-backups
       - manticore-api:/var/www/manticore-api
       - phpmyadmin-data:/usr/share/phpmyadmin
       - ../../../php/php.ini:/usr/local/etc/php/conf.d/kvs.ini:ro
@@ -262,6 +264,7 @@ services:
       - "www.${DOMAIN}:host-gateway"
     volumes:
       - /var/www/${DOMAIN}:/var/www/kvs
+      - kvs-backups:/var/lib/kvs-backups
       # yt-dlp-update installs the newer yt-dlp releases here, for both
       # containers; a named volume, so they outlive a recreated container.
       - yt-dlp:/var/lib/yt-dlp
@@ -300,6 +303,7 @@ services:
     logging: *default-logging
     volumes:
       - /var/www/${DOMAIN}:/var/www/kvs
+      - kvs-backups:/var/lib/kvs-backups
       - manticore-api:/var/www/manticore-api
       # Sites created before the file bind keep their original directory mount.
       - type: bind
@@ -371,4 +375,5 @@ volumes:
   nginx-includes:
   nginx-logs:
   yt-dlp:
+  kvs-backups:
   php-sessions:

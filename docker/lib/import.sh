@@ -1954,7 +1954,15 @@ import_nginx_rewrites_from_config() {
                             exact_locations[server_key, child_uri]++
                         }
                     }
-                    out = out pad line " {\n" render(f, i + 1, closing[f, i] - 1, indent + 1, level + 1, child_uri) pad "}\n"
+                    out = out pad line " {\n"
+                    # A recovered prefix or nested location can be selected
+                    # directly by a server rewrite. Check the new URI before
+                    # any local handler, even when it returns immediately.
+                    if (name == "location") {
+                        out = out pad "    if ($kvs_private_path) { return 403; }\n"
+                        out = out pad "    include /run/kvs-nginx/admin/*.conf;\n"
+                    }
+                    out = out render(f, i + 1, closing[f, i] - 1, indent + 1, level + 1, child_uri) pad "}\n"
                     i = closing[f, i]
                     continue
                 }

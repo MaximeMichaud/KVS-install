@@ -230,6 +230,10 @@ assert_hidden_files_denied() {
         done
         for asset in proof.css proof.svg; do
             request "$@" "$base$prefix/$asset"
+            if [ "$prefix" = /phpmyadmin ]; then
+                [ "$http_status" = 403 ] || fail "phpMyAdmin is open at $base$prefix/$asset: HTTP $http_status"
+                continue
+            fi
             [ "$http_status" = 200 ] || fail "public asset $base$prefix/$asset failed: HTTP $http_status"
             grep -qx public-asset-sentinel "$TEST_DIR/body" || fail 'incorrect public asset body'
         done
