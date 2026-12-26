@@ -60,10 +60,14 @@ fixture() {
 server {
     listen 80;
     server_name example.test;
+    include /run/kvs-nginx/admin/*.conf;
     access_log /var/log/nginx/cloudflare-test.access.log;
     # A successful config dump must never be printed by the entrypoint.
     set $private_test_marker "configuration-dump-must-stay-private";
+    rewrite ^/fixture-panel$ /admin/index.php last;
+    rewrite ^/fixture-feed$ /admin/feeds/example last;
     location / {
+        include /run/kvs-nginx/admin/*.conf;
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME /var/www/kvs/ip.php;
         fastcgi_pass php-fpm:9000;
@@ -79,6 +83,7 @@ start() {
     container="$PREFIX-$name"
     containers+=("$container")
     local -a env=(-e "MODE=$mode" -e DOMAIN=example.test -e SSL_PROVIDER=none)
+    env+=(-e "KVS_ADMIN_ALLOWLIST=${4:-}")
     [ "$value" = absent ] || env+=(-e "CLOUDFLARE_ENABLED=$value")
     docker run -d --name "$container" --pull never --network "$NETWORK" --memory 128m --pids-limit 128 \
         --entrypoint /custom-entrypoint.sh "${env[@]}" \
@@ -224,5 +229,42 @@ fixture missing-list trusted
 : > "$TEST_DIR/missing-list/globals/cloudflare-ip-list.conf"
 start missing-list true
 rejected 'non-empty Cloudflare IP list'
+
+admin_status() {
+    local expected=$1 path=$2 ip=$3 actual
+    actual=$(docker exec "$container" curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+        -H 'Host: example.test' -H "CF-Connecting-IP: $ip" "http://127.0.0.1$path")
+    [ "$actual" = "$expected" ] || fail "$path returned $actual, expected $expected"
+}
+fixture panel trusted
+start panel true single '203.0.113.42,2001:db8::42'
+ready
+admin_status 200 /admin/ 203.0.113.42
+admin_status 200 /admin/index.php 2001:db8::42
+admin_status 403 /admin 192.0.2.5
+admin_status 403 /admin/index.php 192.0.2.5
+admin_status 403 /fixture-panel 192.0.2.5
+admin_status 200 /fixture-panel 203.0.113.42
+admin_status 200 /fixture-feed 192.0.2.5
+for area in billings feeds api; do
+    admin_status 200 "/admin/$area/example" 192.0.2.5
+done
+docker restart "$container" >/dev/null
+ready
+admin_status 403 /admin/ 192.0.2.5
+fixture direct shipped
+start direct false single 127.0.0.1
+ready
+admin_status 200 /admin/ 192.0.2.5
+fixture no-trust shipped
+start no-trust true single 203.0.113.42
+ready
+admin_status 403 /admin/ 203.0.113.42
+fixture bad-address trusted
+start bad-address false single 'not-an-address'
+rejected 'KVS_ADMIN_ALLOWLIST must contain'
+fixture proxy trusted
+start proxy false multi '203.0.113.42'
+rejected 'KVS_ADMIN_ALLOWLIST requires single-site'
 
 echo 'PASS: Cloudflare restores IPs in real PHP and logs; disable/restart/recreation, trust boundaries and migration diagnostics verified'

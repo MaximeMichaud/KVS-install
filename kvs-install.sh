@@ -2995,7 +2995,7 @@ function setupdone() {
     echo "${red}The ${SSL_PROVIDER} certificate could not be issued or installed: the site uses a self-signed one for now,${normal}"
     echo "${red}and the local KVS storage servers skip the TLS check until the real one is in place (see the warning of the acme.sh step in /root/kvs-install.log).${normal}"
   fi
-  echo "${cyan}phpMyAdmin: ${green}https://$URL/phpmyadmin/"
+  echo "${cyan}phpMyAdmin: ${green}Web access disabled by default"
   echo "${cyan}Database: ${green}$DOMAIN"
   echo "${cyan}User: ${green}$DOMAIN"
   echo "${cyan}Password: ${green}$databasepassword"

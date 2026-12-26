@@ -85,7 +85,13 @@ grep -Fxq 'location = /_member_check {' "$output" || fail 'lost exact authorizat
 grep -Fxq '    fastcgi_param MEMBER_ALBUM_ID $member_album;' "$output" || fail 'lost authorization parameters'
 grep -Fxq '    fastcgi_pass_request_body off;' "$output" || fail 'lost body suppression'
 grep -Fxq '    fastcgi_param CONTENT_LENGTH "";' "$output" || fail 'lost empty body length'
-if grep -Eq 'unix:|/srv/|include |^listen |^rewrite \^/private/' "$output"; then
+locations=$(grep -c '^[[:space:]]*location ' "$output")
+[ "$(grep -Fc 'if ($kvs_private_path) { return 403; }' "$output")" = "$locations" ] ||
+    fail 'a recovered location lacks the private path check'
+[ "$(grep -Fc 'include /run/kvs-nginx/admin/*.conf;' "$output")" = "$locations" ] ||
+    fail 'a recovered location lacks the admin policy'
+sed '\|^[[:space:]]*include /run/kvs-nginx/admin/\*\.conf;$|d' "$output" > "$TEST_DIR/without-local-policy"
+if grep -Eq 'unix:|/srv/|include |^listen |^rewrite \^/private/' "$TEST_DIR/without-local-policy"; then
     fail 'output retains source dependencies or a flattened rewrite'
 fi
 cmp "$output" "$IMPORT_STAGING/$DOMAIN.nginx_config.txt" || fail 'source output not saved'
