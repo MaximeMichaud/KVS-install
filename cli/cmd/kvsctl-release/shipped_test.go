@@ -734,8 +734,8 @@ func TestCheckShipped(t *testing.T) {
 // manifest with the knobs of .github/release.env, the kvsctl the cli job
 // built reads that manifest with the keys it embeds and prints what the
 // job parses, and TestShippedRelease plans every installation on it. The
-// registry is a stub that serves every image, the release publishes two
-// PHP series and every MariaDB series of the lock, and kvsctl embeds the
+// registry is a stub that serves every image, the release publishes every
+// PHP and MariaDB series of the lock, and kvsctl embeds the
 // key of the test in place of ReleasePublicKey. A change to the compose
 // file, the lock, release-images.sh or kvsctl that would stop the publish
 // job of a release stops this test first.
@@ -767,12 +767,18 @@ func TestAReleaseOfThisTreePassesThePublishCheck(t *testing.T) {
 	record("nginx.txt", "nginx", "nginx", version)
 	record("kvs-init.txt", "kvs-init", "init", version)
 	record("manticore.txt", "manticore", "manticore", version)
-	for _, series := range []string{"8.1", "8.4"} {
+	locked := stubLock(t, filepath.Join(root, "docker", "images.lock"), host)
+	for line := range strings.SplitSeq(locked, "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 3 || fields[0] != "php-fpm" {
+			continue
+		}
+		series := fields[1]
 		record("php-fpm"+series+".txt", "php-fpm@"+series, "php", version+"-php"+series)
 		record("cron"+series+".txt", "cron@"+series, "cron", version+"-php"+series)
 	}
 	lock := filepath.Join(work, "images.lock")
-	write(lock, stubLock(t, filepath.Join(root, "docker", "images.lock"), host), 0o644)
+	write(lock, locked, 0o644)
 	spec := filepath.Join(work, "spec")
 	script := exec.Command("bash", filepath.Join(root, ".github", "scripts", "release-images.sh"), host+"/kvs-install", version, digests, spec)
 	script.Env = append(os.Environ(), "IMAGES_LOCK="+lock)
