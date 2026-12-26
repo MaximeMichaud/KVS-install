@@ -759,9 +759,10 @@ without touching anything, when:
 - the MariaDB series is unknown, not published by the target, or the series
   change asked for is not allowed (see [MariaDB series](#mariadb-series));
 - `--skip-backup` is given for a one-way upgrade;
-- a filesystem is short of space: where the pulled layers land (the root of
-  containerd with the containerd image store of Docker 29), twice the
-  download, and 1 GiB on the root of the engine; under `kvsctl/`, three
+- a filesystem is short of space: where the pulled layers land, 3.5 times
+  the download for the unpacked layers, or 4.5 times under the root of
+  containerd with the containerd image store of Docker 29, which keeps the
+  download too, and 1 GiB on the root of the engine; under `kvsctl/`, three
   times the bundle and 200 MiB; in `backups/`, the expected size of the
   backup (half again the last one, or half of what the tables take); for a
   one-way upgrade, a fifth more than the database on the filesystem of the

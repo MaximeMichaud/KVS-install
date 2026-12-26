@@ -610,7 +610,7 @@ func TestPlanDiskAddsUpPerFilesystem(t *testing.T) {
 	if plan.DumpEstimate != 1048576/2 || !strings.Contains(plan.DumpSource, "half the") {
 		t.Errorf("dump estimate %d (%s)", plan.DumpEstimate, plan.DumpSource)
 	}
-	want := plan.Bytes*2 + gib + plan.Target.Bundle.Size*3 + 200*mib + plan.DumpEstimate
+	want := plan.Bytes*7/2 + gib + plan.Target.Bundle.Size*3 + 200*mib + plan.DumpEstimate
 	if plan.Disk[0].Needed != want || plan.DiskNeeded != want {
 		t.Errorf("needed %d (%d), want %d", plan.Disk[0].Needed, plan.DiskNeeded, want)
 	}
@@ -619,7 +619,7 @@ func TestPlanDiskAddsUpPerFilesystem(t *testing.T) {
 	if len(oneWay.Disk) != 1 || len(oneWay.Disk[0].Paths) != 4 || oneWay.DatabaseSize != 1048576 {
 		t.Fatalf("one way disk: %+v, database %d", oneWay.Disk, oneWay.DatabaseSize)
 	}
-	if got, want := oneWay.Disk[0].Needed, oneWay.Bytes*2+gib+oneWay.Target.Bundle.Size*3+200*mib+oneWay.DumpEstimate+1048576*6/5; got != want {
+	if got, want := oneWay.Disk[0].Needed, oneWay.Bytes*7/2+gib+oneWay.Target.Bundle.Size*3+200*mib+oneWay.DumpEstimate+1048576*6/5; got != want {
 		t.Errorf("one way needed %d, want %d", got, want)
 	}
 }
@@ -644,7 +644,7 @@ func TestPlanDiskKeepsTheFloorOfTheBackup(t *testing.T) {
 	const floor = 20 << 30 // 2 % of 1000 GiB
 	rule := ", which stops below " + humanBytes(floor) + " free (2 % of the filesystem, 1 GiB at least)"
 	_, plan := s.plan(s.runner())
-	rest := plan.Bytes*2 + gib + plan.Target.Bundle.Size*3 + 200*mib
+	rest := plan.Bytes*7/2 + gib + plan.Target.Bundle.Size*3 + 200*mib
 	if plan.DumpEstimate <= 0 || rest+plan.DumpEstimate >= plan.DumpEstimate+floor {
 		t.Fatalf("estimate %d, rest %d: the floor must be what counts", plan.DumpEstimate, rest)
 	}
@@ -1345,7 +1345,7 @@ func TestPlanGuards(t *testing.T) {
 			t.Fatalf("disk %+v", plan.Disk)
 		}
 		blocked(t, plan, "1 MB free on the filesystem of "+plan.DockerRoot+" and ")
-		if !strings.Contains(plan.Blockers[0], " is not enough: the images to pull (2 kB, counted twice for their unpacked layers) and 1 GiB for the engine, the bundle (") {
+		if !strings.Contains(plan.Blockers[0], " is not enough: the images to pull (2 kB, counted 3.5 times for their unpacked layers) and 1 GiB for the engine, the bundle (") {
 			t.Errorf("the blocker does not say what is needed: %q", plan.Blockers[0])
 		}
 	})
@@ -1477,13 +1477,13 @@ func TestPlanDiskCountsTheLayersWhereContainerdKeepsThem(t *testing.T) {
 		return diskspace.Space{Avail: 1 << 40, Device: 1}, nil
 	})
 	_, plan := s.plan(s.runner())
-	if len(plan.Disk) != 2 || !slices.Equal(plan.Disk[0].Paths, []string{store}) || plan.Disk[0].Needed != plan.Bytes*2 || plan.Disk[1].Paths[0] != root {
+	if len(plan.Disk) != 2 || !slices.Equal(plan.Disk[0].Paths, []string{store}) || plan.Disk[0].Needed != plan.Bytes*9/2 || plan.Disk[1].Paths[0] != root {
 		t.Fatalf("disk %+v", plan.Disk)
 	}
-	if plan.DiskFree != free || plan.DiskNeeded != plan.Bytes*2 {
+	if plan.DiskFree != free || plan.DiskNeeded != plan.Bytes*9/2 {
 		t.Errorf("the filesystem of the images: %d free, %d needed", plan.DiskFree, plan.DiskNeeded)
 	}
-	blocked(t, plan, "999 B free on the filesystem of "+store+" is not enough: the images to pull (2 kB, counted twice for their unpacked layers), which containerd keeps need 4 kB")
+	blocked(t, plan, "999 B free on the filesystem of "+store+" is not enough: the images to pull (2 kB, counted 4.5 times for the download and its unpacked layers), which containerd keeps need 9 kB")
 	free = 1 << 30
 	if _, plan := s.plan(s.runner()); len(plan.Blockers) != 0 || len(plan.Disk) != 2 {
 		t.Errorf("room enough: blockers %v, disk %+v", plan.Blockers, plan.Disk)
@@ -1515,10 +1515,10 @@ func TestPlanDiskReachesTheLayersThroughTheirMount(t *testing.T) {
 		return diskspace.Space{Avail: 1 << 40, Device: 1}, nil
 	})
 	_, plan := s.plan(s.runner())
-	if len(plan.DiskUnknown) != 0 || len(plan.Disk) != 2 || !slices.Equal(plan.Disk[0].Paths, []string{store}) || plan.DiskFree != free || plan.DiskNeeded != plan.Bytes*2 {
+	if len(plan.DiskUnknown) != 0 || len(plan.Disk) != 2 || !slices.Equal(plan.Disk[0].Paths, []string{store}) || plan.DiskFree != free || plan.DiskNeeded != plan.Bytes*9/2 {
 		t.Fatalf("disk %+v, unknown %q", plan.Disk, plan.DiskUnknown)
 	}
-	blocked(t, plan, "999 B free on the filesystem of "+store+" is not enough: the images to pull (2 kB, counted twice for their unpacked layers), which containerd keeps need 4 kB")
+	blocked(t, plan, "999 B free on the filesystem of "+store+" is not enough: the images to pull (2 kB, counted 4.5 times for the download and its unpacked layers), which containerd keeps need 9 kB")
 
 	denied[disk] = true
 	_, plan = s.plan(s.runner())
@@ -1526,7 +1526,7 @@ func TestPlanDiskReachesTheLayersThroughTheirMount(t *testing.T) {
 	if !slices.Equal(plan.DiskUnknown, []string{want}) {
 		t.Errorf("unknown %q, want %q", plan.DiskUnknown, want)
 	}
-	if len(plan.Disk) != 1 || plan.Disk[0].Paths[0] != root || plan.Disk[0].Parts[0] != "the images to pull (2 kB, counted twice for their unpacked layers) and 1 GiB for the engine" || len(plan.Blockers) != 0 {
+	if len(plan.Disk) != 1 || plan.Disk[0].Paths[0] != root || plan.Disk[0].Parts[0] != "the images to pull (2 kB, counted 4.5 times for the download and its unpacked layers) and 1 GiB for the engine" || len(plan.Blockers) != 0 {
 		t.Errorf("disk %+v, blockers %q", plan.Disk, plan.Blockers)
 	}
 }
