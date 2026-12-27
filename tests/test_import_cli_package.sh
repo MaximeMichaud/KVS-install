@@ -131,9 +131,14 @@ class LegacyPackageTest(unittest.TestCase):
         return {str(p.relative_to(self.sources)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in self.sources.iterdir() if p.is_file()}
 
+    def private_stage(self, name='stage'):
+        # Match the private directory that setup creates with mktemp -d.
+        stage = self.case / name
+        stage.mkdir(mode=0o700)
+        return stage
+
     def refusal(self, package, application, stage_name='stage'):
-        stage = self.case / stage_name
-        stage.mkdir()
+        stage = self.private_stage(stage_name)
         before = self.hashes()
         result = self.call('import_cli_inspect', package, application)
         self.assertNotEqual(0, result.returncode, result.stdout)
@@ -175,8 +180,7 @@ class LegacyPackageTest(unittest.TestCase):
         self.assertEqual(6, len(fields))
         self.assertLess(int(fields[4]), 10)
         self.assertGreaterEqual(int(fields[4]), math.ceil(len(sql) / 1048576))
-        stage = self.case / 'stage'
-        stage.mkdir()
+        stage = self.private_stage()
         result = self.call('import_cli_prepare', package, application, stage)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual({'www', 'database.sql.zst'}, {p.name for p in stage.iterdir()})
@@ -231,8 +235,7 @@ class LegacyPackageTest(unittest.TestCase):
         original = self.hashes()
         inspected = self.call('import_cli_inspect', package, application)
         self.assertEqual(0, inspected.returncode, inspected.stderr)
-        stage = self.case / 'timestamp-stage'
-        stage.mkdir()
+        stage = self.private_stage('timestamp-stage')
         root = stage / 'www/contents'
         reopen = [root, root / 'media', root / 'media/sub', root / 'closed']
         try:
@@ -274,8 +277,7 @@ class LegacyPackageTest(unittest.TestCase):
         meta['content']['files'] = 0
         package = self.package(meta, additions=[('content/media/line\nbreak.txt', b'one real file', tarfile.REGTYPE, '')])
         application = self.application()
-        stage = self.case / 'stage'
-        stage.mkdir()
+        stage = self.private_stage()
         result = self.call('import_cli_prepare', package, application, stage)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn(meta['source_path'], (stage / 'www/admin/include/setup.php').read_text())
@@ -315,8 +317,7 @@ class LegacyPackageTest(unittest.TestCase):
             with self.subTest(index=index):
                 self.refusal(package, self.application(setup=setup), 'setup-' + str(index))
         application = self.application(setup=b"<?php $config['project_path']='/srv/default'; $config['tables_prefix']='default_';")
-        stage = self.case / 'valid-setup'
-        stage.mkdir()
+        stage = self.private_stage('valid-setup')
         result = self.call('import_cli_prepare', package, application, stage)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("$config['tables_prefix_multi']='legacy_';", (stage / 'www/admin/include/setup.php').read_text())
@@ -392,8 +393,7 @@ class LegacyPackageTest(unittest.TestCase):
         middle.write_bytes(self.compress(raw[:700]) + skippable + self.compress(raw[700:]))
         for index, source in enumerate([package, middle]):
             with self.subTest(index=index):
-                stage = self.case / ('frames-' + str(index))
-                stage.mkdir()
+                stage = self.private_stage('frames-' + str(index))
                 result = self.call('import_cli_prepare', source, application, stage)
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual(payload, (stage / 'database.sql.zst').read_bytes())
@@ -434,8 +434,7 @@ class LegacyPackageTest(unittest.TestCase):
 
     def test_an_unavailable_zstandard_library_is_an_explicit_refusal(self):
         helper = self.helper()
-        stage = self.case / 'no-library'
-        stage.mkdir()
+        stage = self.private_stage('no-library')
         package, application = self.package(), self.application()
         with mock.patch.object(helper.ctypes, 'CDLL', side_effect=OSError('libzstd.so.1: cannot open shared object file')):
             with self.assertRaisesRegex(OSError, 'libzstd'):
@@ -472,10 +471,18 @@ class LegacyPackageTest(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
                 self.assertEqual('no', result.stdout.strip().split('\t')[5])
 
+    def test_group_writable_stage_is_refused_even_when_empty(self):
+        package, application = self.package(), self.application()
+        stage = self.private_stage()
+        stage.chmod(0o770)
+        result = self.call('import_cli_prepare', package, application, stage)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('privately writable', result.stderr)
+        self.assertEqual([], list(stage.iterdir()))
+
     def test_stage_sentinels_and_symlink_targets_are_never_modified(self):
         package, application = self.package(), self.application()
-        stage = self.case / 'stage'
-        stage.mkdir()
+        stage = self.private_stage()
         (stage / 'sentinel').write_bytes(b'preserve existing stage')
         result = self.call('import_cli_prepare', package, application, stage)
         self.assertNotEqual(0, result.returncode)
@@ -497,8 +504,7 @@ class LegacyPackageTest(unittest.TestCase):
         rename = helper.os.rename
         for index, exception in enumerate([OSError('synthetic second rename refusal'), KeyboardInterrupt()]):
             with self.subTest(index=index):
-                stage = self.case / ('publication-' + str(index))
-                stage.mkdir()
+                stage = self.private_stage('publication-' + str(index))
                 def fail_second(source, destination):
                     if Path(destination).name == 'database.sql.zst':
                         raise exception
@@ -517,8 +523,7 @@ class LegacyPackageTest(unittest.TestCase):
         for index, exception in enumerate([PermissionError('synthetic timestamp refusal'),
                                            OverflowError('synthetic timestamp overflow')]):
             with self.subTest(timestamp_failure=index):
-                stage = self.case / ('timestamp-failure-' + str(index))
-                stage.mkdir()
+                stage = self.private_stage('timestamp-failure-' + str(index))
                 expected_error = type(exception) if index == 0 else helper.InvalidPackage
                 try:
                     with mock.patch.object(helper.os, 'utime', side_effect=exception):
@@ -536,8 +541,7 @@ class LegacyPackageTest(unittest.TestCase):
     def test_real_read_and_stage_write_refusals_leave_sources_and_stage_unchanged(self):
         package, application = self.package(), self.application()
         original = self.hashes()
-        stage = self.case / 'permission-stage'
-        stage.mkdir()
+        stage = self.private_stage('permission-stage')
         try:
             for source in [package, application]:
                 mode = source.stat().st_mode & 0o777
