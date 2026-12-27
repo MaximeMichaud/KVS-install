@@ -162,6 +162,16 @@ func TestJournalRefusal(t *testing.T) {
 	}
 }
 
+// A move of the plugin backups changes no version and has one phase, which
+// is not one the operator knows: neither is told.
+func TestJournalOfACutMoveOfThePluginBackups(t *testing.T) {
+	j := &Journal{Action: ActionBackups, From: "26.12.0", To: "26.12.0", Phase: PhaseRecord, Started: time.Date(2026, 12, 26, 14, 3, 0, 0, time.UTC)}
+	want := "a move of the plugin backups to the private volume of 26.12.0 was interrupted on 2026-12-26 14:03 UTC: run 'kvsctl recover'"
+	if got := j.Interrupted(nil).Error(); got != want {
+		t.Errorf("refusal = %q\nwant      %q", got, want)
+	}
+}
+
 // A run that failed, or whose rollback failed, is told as one that failed:
 // dated when it failed, not when it started, with what made it fail, and
 // recover is to be run once that is fixed. Each kind of run says what
@@ -182,6 +192,8 @@ func TestJournalOfARunThatFailed(t *testing.T) {
 			"undoing a rollback from 26.10.1 to 26.10.0 failed on 2026-10-06 13:41 UTC: docker compose up -d: exit status 1: no space left on device"},
 		{"a restore", Journal{Action: ActionRestore, From: "26.10.1", To: "26.10.1", Phase: PhaseReplay, Replay: "/opt/kvs/backups/backup-26.10.1-20261006-140300.tar"},
 			"a restore of backup-26.10.1-20261006-140300.tar failed during replay on 2026-10-06 13:41 UTC: docker compose up -d: exit status 1: no space left on device"},
+		{"a move of the plugin backups", Journal{Action: ActionBackups, From: "26.12.0", To: "26.12.0", Phase: PhaseRecord},
+			"a move of the plugin backups to the private volume of 26.12.0 failed on 2026-10-06 13:41 UTC: docker compose up -d: exit status 1: no space left on device"},
 	}
 	for _, c := range cases {
 		j := c.j

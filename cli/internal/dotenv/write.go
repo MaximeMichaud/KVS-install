@@ -41,7 +41,7 @@ func Set(data []byte, key, value string) ([]byte, error) {
 	}
 	entries, err := Scan(data)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", key, err)
 	}
 	if err := shellHazard(data, entries, key); err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ func LineBreak(data []byte) string {
 func Unset(data []byte, key string) ([]byte, bool, error) {
 	entries, err := Scan(data)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("%s: %w", key, err)
 	}
 	if err := shellHazard(data, entries, key); err != nil {
 		return nil, false, err

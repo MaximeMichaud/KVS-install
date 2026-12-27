@@ -7,6 +7,31 @@ map $uri $kvs_frame_options {
     ~^/player/iframe_embed\.php$ "";
 }
 
+# Paths no visitor may request: 1 refuses, the first match wins. The server
+# below checks them before the KVS rewrites and before nginx picks a location,
+# so no "location ^~" or nested handler of the site's own rules serves them.
+# A server rewrite can select a location without re-running the server
+# checks. Recheck the current URI in the selected file and PHP handlers.
+# "volatile" keeps the first decision from being reused after a rewrite.
+map $uri $kvs_private_path {
+    volatile;
+    default 0;
+    # Keep phpMyAdmin closed in both phases, including its nested handlers.
+    ~*^/phpmyadmin(?:/|$) 1;
+    # Server-side files only.
+    ~*^/(?:admin/(?:data|logs|smarty|stamp|template|tools)|blocks|langs|template|tmp|_INSTALL)(?:/|$) 1;
+    # The admin panel calls two upload scripts of admin/include.
+    ~^/admin/include/(?:uploader|get_upload_status)\.php$ 0;
+    ~*^/admin/include(?:/|$) 1;
+    # The page of a plugin loads its assets from admin/plugins, nothing else.
+    ~*^/admin/plugins/.+\.(?:css(?:\.map)?|js(?:\.map)?|jpe?g|png|gif|ico|cur|heic|webp|tiff?|mp3|m4a|aac|ogg|midi?|wav|mp4|mov|webm|mpe?g|avi|ogv|flv|wmv|svgz?|ttf|ttc|otf|eot|woff2?)$ 0;
+    ~*^/admin/plugins(?:/|$) 1;
+    # Media and theme files: no directory, hidden file or script.
+    ~*^/(?:contents2?|static)(?:/(?:.*/)?)?$ 1;
+    ~*^/(?:contents2?|static)/(?:.*/)?\. 1;
+    "~*^/(?:contents2?|static)/.*\.(?:(?:php[0-9]*|phps|pht|phtml|phar)(?:[./;]|$)|(?:cgi|pl|py|sh|aspx?|jsp)$)" 1;
+}
+
 # Unknown hosts must not reveal the site's content or canonical redirect.
 map $host $kvs_known_host {
     default 0;
@@ -38,6 +63,12 @@ server {
     set                     $base ${KVS_ROOT};
     root                    $base;
 
+    # Private paths, see the map above. Keep this before every rewrite.
+    if ($kvs_private_path) { return 403; }
+
+    # Optional client IP policy for the panel, before site rewrites.
+    include /run/kvs-nginx/admin/*.conf;
+
     # SSL
     ssl_certificate         /etc/nginx/ssl/${DOMAIN}/cert.pem;
     ssl_certificate_key     /etc/nginx/ssl/${DOMAIN}/key.pem;
@@ -55,6 +86,8 @@ server {
 
     # Fallback to index.php
     location / {
+        if ($kvs_private_path) { return 403; }
+        include /run/kvs-nginx/admin/*.conf;
         try_files $uri $uri/ /index.php?$query_string;
     }
 
@@ -83,6 +116,10 @@ server {
     }
 
     # KVS internal locations
+    # Stock KVS marks these prefixes internal. A rewritten URI is
+    # already internal, so refuse all file types before those prefixes.
+    location ~* ^/(?:blocks|langs|template)(?:/|$) { deny all; }
+
     location ~* /blocks/.*\.php$ { internal; }
     location ~* /langs/.*\.php$ { internal; }
     location ~* /template/.*\.php$ { internal; }
@@ -105,6 +142,8 @@ server {
 
     # Assets, media
     location ~* \.(?:css(\.map)?|js(\.map)?|jpe?g|png|gif|ico|cur|heic|webp|tiff?|mp3|m4a|aac|ogg|midi?|wav|mp4|mov|webm|mpe?g|avi|ogv|flv|wmv)$ {
+        if ($kvs_private_path) { return 403; }
+        include /run/kvs-nginx/admin/*.conf;
         expires 180d;
         access_log off;
     }
@@ -112,6 +151,8 @@ server {
     # SVG, fonts. A location with its own add_header inherits none of the
     # server's, so this one repeats the security headers above.
     location ~* \.(?:svgz?|ttf|ttc|otf|eot|woff2?)$ {
+        if ($kvs_private_path) { return 403; }
+        include /run/kvs-nginx/admin/*.conf;
         add_header X-Frame-Options $kvs_frame_options always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header X-XSS-Protection "1; mode=block" always;
@@ -125,6 +166,7 @@ server {
 
     # Protect videos from direct access
     location ^~ /contents/videos/ {
+        if ($kvs_private_path) { return 403; }
         internal;
         aio threads=default;
         mp4;
@@ -132,8 +174,9 @@ server {
         mp4_max_buffer_size 3M;
     }
 
-    # phpMyAdmin
+    # phpMyAdmin, refused at the top of this server by default
     location /phpmyadmin/ {
+        if ($kvs_private_path) { return 403; }
         alias /usr/share/phpmyadmin/;
         index index.php;
 
@@ -144,6 +187,7 @@ server {
 
         # Static files
         location ~* ^/phpmyadmin/(.+\.(css|js|ico|gif|png|jpg|jpeg|svg|woff|woff2|ttf|eot))$ {
+            if ($kvs_private_path) { return 403; }
             alias /usr/share/phpmyadmin/$1;
             expires 180d;
             access_log off;
@@ -151,6 +195,7 @@ server {
 
         # PHP files
         location ~ ^/phpmyadmin/(.+\.php)$ {
+            if ($kvs_private_path) { return 403; }
             alias /usr/share/phpmyadmin/$1;
             # phpMyAdmin's own PHP-FPM pool, apart from the site's PHP, on
             # the socket in the phpmyadmin-data volume that only nginx's
@@ -165,6 +210,8 @@ server {
 
     # Handle PHP after all protected regular expression locations
     location ~ \.php$ {
+        if ($kvs_private_path) { return 403; }
+        include /run/kvs-nginx/admin/*.conf;
         ${RESOLVER_LINE}
         # Only a script that exists: PHP-FPM runs nothing in its place.
         try_files $fastcgi_script_name =404;

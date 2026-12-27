@@ -1,0 +1,160 @@
+#!/bin/bash
+# Exercise plugin storage with synthetic archives, without a KVS license.
+# Single-quoted expressions below run in PHP.
+# shellcheck disable=SC2016
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+sandbox=$(mktemp -d "${TMPDIR:-/var/tmp}/kvs-private-backups.XXXXXXXX")
+trap 'rm -rf "$sandbox"' EXIT
+site=$sandbox/site
+store=$sandbox/private
+old=$site/admin/data/backup
+cfg=$site/admin/data/plugins/backup/data.dat
+mkdir -p "$old" "${cfg%/*}" "$store"
+migrate() { php -n "$root/docker/init/lib/private-backups.php" "$site" "$store"; }
+folder() { php -n -r 'echo unserialize(file_get_contents($argv[1]), ["allowed_classes"=>false])["backup_folder"];' "$cfg"; }
+write_config() {
+    php -n -r 'file_put_contents($argv[1], serialize(["backup_folder"=>$argv[2],"auto_backup_weekly"=>1,"custom"=>["preserve",false]]));' "$cfg" "$1"
+}
+refuse() {
+    if migrate > "$sandbox/error" 2>&1; then
+        echo "Expected a safe stop: $1" >&2
+        exit 1
+    fi
+    grep -q 'Backup migration stopped' "$sandbox/error"
+    cmp "$old/week 1.tar.gz" "$sandbox/original"
+}
+
+# Custom settings and malformed files must not be silently replaced.
+printf 'archive contents' > "$sandbox/original"
+cp -p "$sandbox/original" "$old/week 1.tar.gz"
+printf 'bad-settings' > "$cfg"
+refuse 'bad settings'
+grep -Fxq bad-settings "$cfg"
+write_config /operator/backups
+cp "$cfg" "$sandbox/custom"
+migrate
+cmp "$cfg" "$sandbox/custom"
+cmp "$old/week 1.tar.gz" "$sandbox/original"
+write_config /
+migrate
+[ "$(folder)" = / ]
+write_config "$old/"
+ln -s "$sandbox/original" "$old/unrelated"
+refuse 'link in backup folder'
+rm "$old/unrelated"
+mkdir "$old/by-hand"
+printf partial > "$old/.return-0123456789abcdef01234567"
+refuse 'folder in backup folder'
+grep -Fq 'admin/data/backup holds a folder or a link' "$sandbox/error"
+[ -f "$old/.return-0123456789abcdef01234567" ]
+rmdir "$old/by-hand"
+
+# A retry after a partial copy must not clobber an unrelated archive.
+id=0123456789abcdef0123456789abcdef
+mkdir "$store/$id"
+printf '%s' "$id" > "$store/.pending"
+printf 'different archive' > "$store/$id/week 1.tar.gz"
+refuse 'conflicting name'
+grep -Fxq 'different archive' "$store/$id/week 1.tar.gz"
+[ "$(folder)" = "$old/" ]
+cp -p "$sandbox/original" "$store/$id/week 1.tar.gz"
+printf 'other data' > "$old/second.tar.gz"
+printf 'Deny from all' > "$old/.htaccess"
+
+# Fail just the directory flush after publication. A verified file alone
+# is insufficient when the two directories live on different filesystems.
+cat > "$sandbox/fail-sync.php" <<'PHP'
+<?php
+function fsync($stream): bool {
+    return stream_get_meta_data($stream)['uri'] !== getenv('FAIL_SYNC');
+}
+PHP
+fail_sync() {
+    local path=$1
+    shift
+    if FAIL_SYNC="$path" php -n -d disable_functions=fsync -d auto_prepend_file="$sandbox/fail-sync.php" \
+        "$@" > "$sandbox/error" 2>&1; then
+        echo 'Expected an unsuccessful directory sync to stop the move.' >&2
+        exit 1
+    fi
+    grep -Fq 'directory' "$sandbox/error"
+}
+move=("$root/docker/init/lib/private-backups.php" "$site" "$store")
+fail_sync "$store/$id" "${move[@]}"
+[ -f "$store/.pending" ]
+[ "$(folder)" = "$old/" ]
+cmp "$old/week 1.tar.gz" "$sandbox/original"
+# The new setting can already be visible. Retrying must flush it as well.
+for _ in 1 2; do
+    fail_sync "${cfg%/*}" "${move[@]}"
+    [ -f "$store/.pending" ]
+    [ "$(folder)" = "$store/$id" ]
+    cmp "$old/week 1.tar.gz" "$sandbox/original"
+    grep -Fxq 'other data' "$old/second.tar.gz"
+done
+# A killed copy leaves its unfinished file on either side. A retry removes
+# both and takes neither for an archive. Other hidden files are archives.
+printf partial > "$store/$id/.copy-0123456789abcdef01234567"
+printf partial > "$old/.return-0123456789abcdef01234567"
+printf 'hidden data' > "$old/.return-kept"
+migrate
+[ ! -e "$store/$id/.copy-0123456789abcdef01234567" ]
+[ ! -e "$old/.return-0123456789abcdef01234567" ]
+[ ! -e "$store/$id/.return-0123456789abcdef01234567" ]
+grep -Fxq 'hidden data' "$store/$id/.return-kept"
+[ "$(folder)" = "$store/$id" ]
+[ ! -f "$store/.pending" ] && [ -f "$old/.htaccess" ]
+[ ! -e "$old/week 1.tar.gz" ] && [ ! -e "$old/second.tar.gz" ]
+cmp "$sandbox/original" "$store/$id/week 1.tar.gz"
+grep -Fxq 'other data' "$store/$id/second.tar.gz"
+[ "$(stat -c %a "$store/$id/second.tar.gz")" = 600 ]
+[ "$(stat -c %a "$cfg")" = 600 ]
+php -n -r '$a=unserialize(file_get_contents($argv[1]), ["allowed_classes"=>false]); exit($a["auto_backup_weekly"]===1 && $a["custom"]===["preserve",false] ? 0 : 1);' "$cfg"
+cp "$cfg" "$sandbox/done"
+chmod 0644 "$cfg"
+migrate
+cmp "$cfg" "$sandbox/done"
+[ "$(stat -c %a "$cfg")" = 600 ]
+
+# Resume after publishing the config but before removing the old copies.
+cp "$sandbox/original" "$old/week 1.tar.gz"
+printf '%s' "$id" > "$store/.pending"
+migrate
+[ ! -f "$old/week 1.tar.gz" ]
+cmp "$cfg" "$sandbox/done"
+mv "$store/$id" "$store/detached"
+cp "$sandbox/original" "$old/week 1.tar.gz"
+refuse 'missing volume contents'
+cmp "$cfg" "$sandbox/done"
+
+# Fresh installs get a private random folder without enabling a schedule.
+rm "$cfg"
+migrate
+new=$(folder)
+[[ "$new" =~ ^$store/[a-f0-9]{32}$ ]]
+[ "$(stat -c %a "$new")" = 700 ]
+cmp "$sandbox/original" "$new/week 1.tar.gz"
+php -n -r 'exit(array_keys(unserialize(file_get_contents($argv[1]))) === ["backup_folder"] ? 0 : 1);' "$cfg"
+
+# An interrupted rollback must also leave all private originals intact.
+back=("$root/cli/internal/upgrade/private_backups.php" return "$site" "$store")
+fail_sync "$old" "${back[@]}"
+[ "$(folder)" = "$new" ]
+cmp "$new/week 1.tar.gz" "$sandbox/original"
+fail_sync "${cfg%/*}" "${back[@]}"
+[ "$(folder)" = "$old" ]
+[ -f "$store/.pending" ]
+cmp "$new/week 1.tar.gz" "$sandbox/original"
+migrate
+[ "$(folder)" = "$new" ]
+[ ! -f "$store/.pending" ]
+cmp "$new/week 1.tar.gz" "$sandbox/original"
+for compose in docker-compose.yml multi-site/docker-compose.site.yml.template; do
+    docker compose --env-file "$root/docker/.env.example" -f "$root/docker/$compose" \
+        --profile setup config --format json | jq -e '
+        [.services | to_entries[] | select(any(.value.volumes[]?;
+            .source=="kvs-backups" and .target=="/var/lib/kvs-backups")) | .key] | sort ==
+        ["cron","kvs-init","php-fpm"]' >/dev/null
+done
+echo 'Private backup tests passed.'

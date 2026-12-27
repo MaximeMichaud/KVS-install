@@ -1866,7 +1866,7 @@ start_site() {
     echo ""
     echo "Access your site at: https://${domain}"
     echo "Admin panel: https://${domain}/admin/"
-    echo "phpMyAdmin: https://${domain}/phpmyadmin/"
+    echo "phpMyAdmin: Web access disabled by default"
 }
 
 # =============================================================================

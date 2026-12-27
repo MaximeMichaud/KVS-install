@@ -845,7 +845,7 @@ test_certificate_monitor
 # and needs its own location; its PHP sub-location must carry the socket
 # placeholder the installer rewrites, like the generic handler.
 grep -Fq 'location /phpmyadmin/ {' "$ROOT_DIR/conf/nginx/conf.d/domain.conf" ||
-    fail "standalone site config does not serve phpMyAdmin"
+    fail "standalone site config lost the phpMyAdmin location, closed by default"
 [ "$(grep -c 'fastcgi_pass unix:/var/run/php/phpX.X-fpm.sock;' "$ROOT_DIR/conf/nginx/conf.d/domain.conf")" -eq 2 ] ||
     fail "standalone site config must route phpMyAdmin PHP files through the placeholder socket"
 grep -Fq 'open_basedir=/usr/share/phpmyadmin/' "$ROOT_DIR/conf/nginx/conf.d/domain.conf" ||
@@ -930,5 +930,40 @@ done < <(find "$ROOT_DIR/conf/nginx" "$ROOT_DIR/docker/nginx" "$ROOT_DIR/docker/
 for conf in conf/nginx/nginx.conf docker/nginx/nginx.conf; do
     grep -q 'ssl_stapling' "$ROOT_DIR/$conf" && fail "$conf still enables OCSP stapling"
 done
+
+# The private paths and phpMyAdmin are refused by the server itself, before
+# the site rewrites and any location: a "location ^~" or a nested handler
+# wins over the regular expressions above
+# (tests/integration_nginx_private_paths.sh requests them). All three site
+# templates must use the same list.
+private_path_map() {
+    # shellcheck disable=SC2016  # Nginx variables, not shell ones.
+    sed -n '/^map \$uri \$kvs_private_path {$/,/^}$/p' "$1"
+}
+assert_refused_before_site_rules() {
+    local file="$1" rewrites="$2"
+    local refusal_line first_location rewrites_line
+
+    [ -n "$(private_path_map "$file")" ] || fail "no private path map in ${file}"
+    first_location=$(line_number "$file" '    location ')
+    rewrites_line=$(line_number "$file" "$rewrites")
+    grep -Fq '~*^/phpmyadmin(?:/|$) 1;' <<< "$(private_path_map "$file")" ||
+        fail "phpMyAdmin is missing from the private path map of $file"
+    # shellcheck disable=SC2016  # An Nginx variable.
+    refusal_line=$(line_number "$file" 'if ($kvs_private_path) { return 403; }')
+    { [ "$refusal_line" -lt "$first_location" ] && [ "$refusal_line" -lt "$rewrites_line" ]; } ||
+        fail "$file refuses a private path after the site rules"
+}
+assert_refused_before_site_rules "$ROOT_DIR/conf/nginx/templates/kvs.conf.tpl" \
+    'include /etc/nginx/includes/kvs-rewrites.conf;'
+assert_refused_before_site_rules "$ROOT_DIR/docker/multi-site/nginx/kvs-caddy.conf.template" \
+    'include /etc/nginx/includes/kvs-rewrites.conf;'
+assert_refused_before_site_rules "$ROOT_DIR/conf/nginx/conf.d/domain.conf" 'include globals/kvs.conf;'
+[ "$(private_path_map "$ROOT_DIR/conf/nginx/templates/kvs.conf.tpl")" = \
+    "$(private_path_map "$ROOT_DIR/docker/multi-site/nginx/kvs-caddy.conf.template")" ] ||
+    fail "the single-site and multi-site configs refuse different private paths"
+[ "$(private_path_map "$ROOT_DIR/conf/nginx/templates/kvs.conf.tpl")" = \
+    "$(private_path_map "$ROOT_DIR/conf/nginx/conf.d/domain.conf")" ] ||
+    fail "the Docker and standalone configs refuse different private paths"
 
 echo "PASS: Nginx hardening"

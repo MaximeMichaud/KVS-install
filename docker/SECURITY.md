@@ -29,6 +29,126 @@ Docker documents a localhost-publication limitation for Engine versions before
 28.0.0 affecting peers on the same L2 network. See
 [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/).
 
+## KVS administration and backups
+
+Follow the KVS [December alert](https://forum.kernel-video-sharing.com/topic/8111-%E2%9D%97%EF%B8%8F%E2%9D%97%EF%B8%8F%E2%9D%97%EF%B8%8F-critical-security-alert-please-act-immediately-%E2%9D%97%EF%B8%8F%E2%9D%97%EF%B8%8F%E2%9D%97%EF%B8%8F/)
+and [December 24 update](https://forum.kernel-video-sharing.com/topic/8116-%E2%9D%97%EF%B8%8F%E2%9D%97%EF%B8%8F%E2%9D%97%EF%B8%8F-kvs-security-status-as-of-dec-24/).
+Keep the video and screenshot rotators off in **Settings → Content settings**
+until KVS recommends otherwise. Install the [media patch](../README.md#media-processing-security)
+and keep KVS, the host and the processing images up to date. Open the panel
+from a bookmark. Avoid following admin links received in messages or email.
+
+The site templates deny requests to phpMyAdmin, plugin settings and private
+KVS directories before site rewrites. The file and PHP handlers check the
+destination again after a rewrite. Plugin assets and the two KVS upload
+endpoints remain available to the panel. Apply the site rules on satellites
+too. Standalone media storage servers have different routing requirements.
+
+Docker adds the destination checks to each location it newly renders in
+`IMPORT_NGINX_REWRITES=source` mode. Deploy the matching site template with
+these rules. Existing fragments and explicit files are preserved. In custom
+file or PHP locations, including nested handlers and `^~` prefixes, place
+the following checks before rewrites and content handlers. Use the first
+line alone on a native site. The second loads the optional Docker panel policy.
+
+```nginx
+if ($kvs_private_path) { return 403; }
+include /run/kvs-nginx/admin/*.conf;
+```
+
+Review custom aliases separately. The policy checks the URI, so an alias
+must never map a public path to a private directory.
+
+A 403 confirms a denial at the time of the request. To assess prior exposure,
+review historical access logs, backup downloads, administrators and login
+events. If credentials could have been disclosed, restrict access first, then
+rotate the affected credentials and update every dependent service.
+
+### Restrict the administration panel
+
+For single-site Docker, set `KVS_ADMIN_ALLOWLIST=192.0.2.10,2001:db8::10`
+in `.env`, replacing both example addresses with your stable client addresses.
+Use individual IPv4 or IPv6 addresses separated by commas without spaces.
+Recreate Nginx. An empty value leaves the panel under the existing login
+policy. No vendor IP is added automatically. The rule covers `/admin` and
+its children except `/admin/billings/`, `/admin/feeds/` and `/admin/api/`,
+which keep their own access controls.
+
+Check the address recorded in the Nginx access log before enabling the rule.
+Never allow a shared proxy address. With Cloudflare, first verify
+[Real IP](#sites-behind-cloudflare) and restrict direct access to the origin.
+With Caddy multi-site, apply the restriction at the external proxy and leave
+this variable empty. Keep a console available to correct a wrong address.
+
+### Move existing Docker backups
+
+The `kvs-init` step moves the default backup folder to a random directory
+in the site's `kvs-backups` volume. It preserves the schedule and custom
+paths. Check any custom path manually. It should be outside the web root and
+mounted in both PHP and cron. The Nginx container has no backup volume.
+
+Before setup or migration, make a separate, verified copy of the archives
+and of `admin/data/plugins/backup/data.dat`. Allow space for the second
+copy. Stop backup jobs and put the site in maintenance during the move.
+
+#### Single-site Docker managed by kvsctl
+
+If the site still runs a source checkout, either use the source procedure
+below or [adopt the installation](../cli/README.md#taking-over-a-stack)
+once before the upgrade. A site already managed by `kvsctl` must stay on
+the signed upgrade path.
+
+For an upgrade to 26.12.0, run `kvsctl update-cli` first, then review
+`kvsctl check`. When ready, run `kvsctl upgrade`. After the new stack
+passes its health checks, the upgrade stops Nginx, PHP-FPM and cron while
+it copies and verifies the default archives. A large folder can extend
+the outage. The upgrade can finish with a warning if the move fails.
+
+Run `kvsctl private-backups --check` to check the folder from PHP-FPM and
+cron, then `kvsctl doctor`. If a custom path points into the web root,
+choose private storage in the plugin and move the files separately.
+If the automatic move is incomplete, fix the reported
+problem and run `kvsctl private-backups`, then repeat both checks. If
+the services could not restart and the journal is still open, follow
+the instructions from `kvsctl recover` first.
+
+A manual rollback to an older stack without the volume can put the
+archives back in `admin/data/backup`. Before confirming, ensure that
+the old configuration also blocks HTTP access to that directory. Keep
+the separate copy until you have verified the archives after rollback.
+
+#### Docker from source and multi-site Docker
+
+Update the Compose file and images together. For each additional site,
+merge `docker/multi-site/docker-compose.site.yml.template` into its own
+Compose file, keeping its project name, volumes and local overrides.
+Check that `kvs-init`, `php-fpm` and `cron` mount the same volume at
+`/var/lib/kvs-backups` within each project. Never share it between sites.
+
+For an existing site, run the following in its Compose directory. Repeat
+for the primary site and every additional site. A full setup runs the
+migration automatically.
+
+```bash
+(
+  set -e
+  docker compose --profile setup config --quiet
+  docker compose --profile setup build nginx php-fpm cron kvs-init
+  docker compose stop cron nginx php-fpm
+  docker compose --profile setup run --rm --no-deps \
+    --entrypoint /init/docker-entrypoint.d/65-private-backups.sh kvs-init
+  docker compose up -d --no-deps --force-recreate php-fpm cron nginx
+)
+```
+
+If migration fails, leave the services stopped and resolve the reported
+problem before repeating the step. It checks SHA-256 hashes before changing
+the settings and removing the old files. Conflicting copies are retained.
+Verify the archive list and create a test backup under **Plugins → Backup**.
+For a move, restore or rollback, keep the volume together with the plugin
+settings. A web root copy alone no longer includes the archives. Removing
+the volume with `docker compose down -v` destroys them.
+
 ## Requests to the IP address or an unknown domain
 
 New installations reject these requests by default:

@@ -848,7 +848,7 @@ func upgradeCmd() *cobra.Command {
 			"is never interrupted, and a terminal that goes away does not stop it.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			g := newGuard("the upgrade stops, and what it already changed is rolled back", map[string]string{upgrade.StepRollbck: "rollback"})
+			g := newGuard("the upgrade stops, and what it already changed is rolled back", map[string]string{upgrade.StepRollbck: "rollback", upgrade.StepBackups: movingBackups})
 			s, err := openSession("upgrade", g, sessionOptions{screen: true})
 			if err != nil {
 				return err
@@ -999,14 +999,16 @@ func recoverCmd() *cobra.Command {
 			"or a restore cut short by a power cut, a kill or a crash, or one whose\n" +
 			"rollback or record failed. An upgrade or a rollback that passed its\n" +
 			"verification is recorded; any other is rolled back to the version it\n" +
-			"started from. A restore is finished: its archive is replayed again when\n" +
-			"the replay was cut. A run whose rollback failed is told as failed, with\n" +
-			"when and why: recover runs that rollback again once the cause is fixed.\n" +
+			"started from. A move of the archives of the backup plugin is finished,\n" +
+			"and the services it stopped start again. A restore is finished: its\n" +
+			"archive is replayed again when the replay was cut. A run whose rollback\n" +
+			"failed is told as failed, with when and why: recover runs that rollback\n" +
+			"again once the cause is fixed.\n" +
 			"While the journal is there, every command but status, version, history,\n" +
 			"logs, releases and recover refuses to run.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			protected := map[string]string{upgrade.StepRecord: "recovery", upgrade.StepRollbck: "recovery", upgrade.StepRestore: "recovery"}
+			protected := map[string]string{upgrade.StepRecord: "recovery", upgrade.StepRollbck: "recovery", upgrade.StepRestore: "recovery", upgrade.StepBackups: "recovery"}
 			g := newGuard("recover stops, unless it has begun changing the stack: it then runs to its end", protected)
 			s, err := openSession("recover", g, sessionOptions{recovering: true, screen: true})
 			if err != nil {
@@ -1030,7 +1032,8 @@ func recoverCmd() *cobra.Command {
 				}
 				defer runner.Docker.Close()
 				// A run that passed its verification is only recorded,
-				// which needs no engine; any other is rolled back.
+				// which needs no engine unless the archives of the backup
+				// plugin still move; any other is rolled back.
 				if j.Phase != instance.PhaseRecord {
 					if err := s.engineReady(runner.Docker, "recover interrupted, nothing was changed"); err != nil {
 						return err

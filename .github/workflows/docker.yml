@@ -10,6 +10,7 @@ on:
       - "docker/**"
       - ".github/workflows/docker.yml"
       - ".github/scripts/image-build-args.sh"
+      - "tests/integration_private_backups.sh"
       - "tests/integration_php_security.py"
       - "tests/integration_php_sessions.py"
       - "tests/integration_cache.py"
@@ -23,6 +24,7 @@ on:
       - "docker/**"
       - ".github/workflows/docker.yml"
       - ".github/scripts/image-build-args.sh"
+      - "tests/integration_private_backups.sh"
       - "tests/integration_php_security.py"
       - "tests/integration_php_sessions.py"
       - "tests/integration_cache.py"
@@ -128,8 +130,8 @@ jobs:
           context: ${{ matrix.context }}
           platforms: linux/${{ matrix.arch || 'amd64' }}
           push: false
-          # The PHP-FPM and cron images go to Docker for their suites.
-          load: ${{ matrix.service == 'php' || matrix.service == 'cron' }}
+          # The init, PHP-FPM and cron images go to Docker for their suites.
+          load: ${{ matrix.service == 'php' || matrix.service == 'cron' || matrix.service == 'init' }}
           provenance: false
           sbom: false
           build-args: ${{ steps.args.outputs.value }}
@@ -149,6 +151,7 @@ jobs:
           IMAGE: kvs-install/${{ matrix.service }}:ci
         run: |
           case "$SERVICE" in
+            init) exec bash tests/integration_private_backups.sh "$IMAGE" ;;
             php|cron) ;;
             *) echo "The ${SERVICE} image has no suite of its own here."; exit 0 ;;
           esac

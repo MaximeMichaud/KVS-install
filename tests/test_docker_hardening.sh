@@ -1289,6 +1289,7 @@ test_failed_build_step_shows_its_output_not_the_dockerfile_echo() {
     local functions_file="$TMP_ROOT/report-step-failure.sh"
     local logfile="$TMP_ROOT/failed-build.log"
     local output
+    local log_reference="    Error (last lines, full output in $TMP_ROOT/setup-debug.log):"
     local command='/bin/bash -o pipefail -c set -eux;     curl -fsSL -o /tmp/ioncube.tar.gz https://downloads.ioncube.com/loader_downloads/ioncube_loaders_lin_x86-64_15.5.1.tar.gz;     tar -xzf /tmp/ioncube.tar.gz -C /tmp;     php -m | grep -q ionCube'
 
     awk '
@@ -1334,10 +1335,12 @@ test_failed_build_step_shows_its_output_not_the_dockerfile_echo() {
     grep -Fxq "    failed to solve: exit code: 255" <<< "$output" ||
         fail "the exit code must be shown without the command: $output"
     grep -Fq "did not complete successfully" <<< "$output" && fail "the command must not be repeated: $output"
+    grep -Fxq "$log_reference" <<< "$output" || fail "the full debug log path must be named"
     while IFS= read -r line; do
+        # Keep the full log path usable regardless of the temporary directory depth.
+        [ "$line" != "$log_reference" ] || continue
         [ "${#line}" -le 124 ] || fail "a line of the report is longer than a terminal: $line"
     done <<< "$output"
-    grep -Fq "$TMP_ROOT/setup-debug.log" <<< "$output" || fail "the debug log must be named"
 
     pass "a failed build step shows its own last lines, its name and its exit code"
 }
@@ -2280,7 +2283,7 @@ test_reconfigure_issues_the_exact_requested_sans_and_installs() {
 
     run_reconfigure_case "$apex_case" example.com
     assert_file_contains "$apex_case/docker-calls.log" \
-        "exec kvs-acme acme.sh --issue -d example.com --webroot /var/www/_letsencrypt --keylength ec-256 --accountemail admin@example.com -d www.example.com --server letsencrypt"
+        "exec kvs-acme acme.sh --issue -d example.com --webroot /var/www/_letsencrypt --keylength ec-384 --accountemail admin@example.com -d www.example.com --server letsencrypt"
     assert_file_contains "$apex_case/docker-calls.log" \
         "exec kvs-acme acme.sh --install-cert -d example.com --ecc"
     assert_file_contains "$apex_case/output.log" "Reconfiguration Complete"
@@ -2294,7 +2297,7 @@ test_reconfigure_issues_the_exact_requested_sans_and_installs() {
 
     run_reconfigure_case "$subdomain_case" 7.0.2.example.org
     assert_file_contains "$subdomain_case/docker-calls.log" \
-        "exec kvs-acme acme.sh --issue -d 7.0.2.example.org --webroot /var/www/_letsencrypt --keylength ec-256 --accountemail admin@example.com --server letsencrypt"
+        "exec kvs-acme acme.sh --issue -d 7.0.2.example.org --webroot /var/www/_letsencrypt --keylength ec-384 --accountemail admin@example.com --server letsencrypt"
     assert_file_not_contains "$subdomain_case/docker-calls.log" "www.7.0.2.example.org"
     assert_file_contains "$subdomain_case/docker-calls.log" \
         "exec kvs-acme acme.sh --install-cert -d 7.0.2.example.org --ecc"

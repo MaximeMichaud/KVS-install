@@ -7,6 +7,19 @@ SSL_PROVIDER="${SSL_PROVIDER:-selfsigned}"
 PROJECT_HTTPS_PORT="${PROJECT_HTTPS_PORT:-443}"
 MODE="${MODE:-single}"
 CLOUDFLARE_ENABLED="${CLOUDFLARE_ENABLED:-false}"
+KVS_ADMIN_ALLOWLIST="${KVS_ADMIN_ALLOWLIST:-}"
+
+if [ -n "$KVS_ADMIN_ALLOWLIST" ]; then
+    if [ "$MODE" != single ]; then
+        echo "ERROR: KVS_ADMIN_ALLOWLIST requires single-site Nginx. Restrict access at the external proxy in multi-site mode." >&2
+        exit 1
+    fi
+    case "$KVS_ADMIN_ALLOWLIST" in
+        ,*|*,|*,,*|*[!0-9a-fA-F:.,]*)
+            echo "ERROR: KVS_ADMIN_ALLOWLIST must contain comma-separated IP addresses" >&2
+            exit 1 ;;
+    esac
+fi
 
 case "$CLOUDFLARE_ENABLED" in
     true|false) ;;
@@ -343,6 +356,39 @@ if [ -f /etc/nginx/templates/kvs.conf.tpl ]; then
         add_https_port_listeners /etc/nginx/conf.d/kvs.conf
     fi
     echo "Generated kvs.conf for domain: ${DOMAIN} (USE_WWW=${USE_WWW})"
+fi
+
+# geo uses the connection address after trusted Real IP processing. Never
+# authorize by a request header. Nginx validates each address at startup.
+admin_map=/run/kvs-nginx/admin-access.conf
+admin_rule=/run/kvs-nginx/admin/allowlist.conf
+if [ -n "$KVS_ADMIN_ALLOWLIST" ]; then
+    if ! grep -Fq 'include /run/kvs-nginx/admin/*.conf;' /etc/nginx/conf.d/kvs.conf; then
+        echo "ERROR: update the site template before enabling KVS_ADMIN_ALLOWLIST" >&2
+        exit 1
+    fi
+    mkdir -p /run/kvs-nginx/admin
+    {
+        # shellcheck disable=SC2016 # Nginx variable
+        echo 'geo $kvs_admin_allowed {'
+        echo '    default 0;'
+        printf '%s\n' "$KVS_ADMIN_ALLOWLIST" | tr ',' '\n' | while IFS= read -r address; do
+            printf '    %s 1;\n' "$address"
+        done
+        cat <<'NGINX'
+}
+map "$kvs_admin_allowed:$uri" $kvs_admin_denied {
+    volatile;
+    default 0;
+    ~^0:/admin/(?:billings|feeds|api)/ 0;
+    ~*^0:/admin(?:/|$) 1;
+}
+NGINX
+    } > "$admin_map"
+    # shellcheck disable=SC2016 # Nginx variable
+    echo 'if ($kvs_admin_denied) { return 403; }' > "$admin_rule"
+else
+    rm -f "$admin_map" "$admin_rule"
 fi
 
 # Keep generated Real IP settings out of the host's persistent conf.d: a

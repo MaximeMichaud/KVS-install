@@ -48,6 +48,7 @@ var stepTitles = map[string]string{
 	upgrade.StepRecord:  "Recording the run",
 	upgrade.StepRollbck: "Rolling back",
 	upgrade.StepRestore: "Restoring the database",
+	upgrade.StepBackups: "Moving the plugin backups",
 }
 
 // StepTitle is the name the screen and the plain lines give a step.

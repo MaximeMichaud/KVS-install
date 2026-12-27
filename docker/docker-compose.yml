@@ -25,6 +25,7 @@ services:
       - DOMAIN=${DOMAIN}
       - MODE=${MODE:-single}
       - CLOUDFLARE_ENABLED=${CLOUDFLARE_ENABLED:-false}
+      - KVS_ADMIN_ALLOWLIST=${KVS_ADMIN_ALLOWLIST:-}
       - USE_WWW=${USE_WWW:-false}
       - SSL_PROVIDER=${SSL_PROVIDER:-letsencrypt}
       - PROJECT_HTTPS_PORT=${PROJECT_HTTPS_PORT:-443}
@@ -90,6 +91,7 @@ services:
       - no-new-privileges:true
     volumes:
       - /var/www/${DOMAIN}:/var/www/kvs
+      - kvs-backups:/var/lib/kvs-backups
       - manticore-api:/var/www/manticore-api
       - phpmyadmin-data:/usr/share/phpmyadmin
       - ./php/php.ini:/usr/local/etc/php/conf.d/kvs.ini:ro
@@ -339,6 +341,7 @@ services:
       - no-new-privileges:true
     volumes:
       - /var/www/${DOMAIN}:/var/www/kvs
+      - kvs-backups:/var/lib/kvs-backups
       - ./geoip:/usr/share/geoip:ro
       - internal-tls:/run/kvs-internal-tls:ro
       - ./tls:/usr/local/lib/kvs-tls:ro
@@ -382,6 +385,7 @@ services:
     logging: *default-logging
     volumes:
       - /var/www/${DOMAIN}:/var/www/kvs
+      - kvs-backups:/var/lib/kvs-backups
       - manticore-api:/var/www/manticore-api
       - ./kvs-archive:/kvs-archive:ro
       - ./geoip:/usr/share/geoip:ro
@@ -420,7 +424,7 @@ services:
     # The Alpine of docker/images.lock, whose BusyBox tools the tests run
     # init.sh with and which a release pins too: resolve-bases.sh keeps this
     # line on the lock.
-    image: alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     container_name: ${SITE_PREFIX:-kvs}-phpmyadmin-init
     logging: *default-logging
     entrypoint: ["/usr/local/bin/init-phpmyadmin"]
@@ -461,4 +465,5 @@ volumes:
   nginx-includes:
   manticore-data:
   yt-dlp:
+  kvs-backups:
   php-sessions:

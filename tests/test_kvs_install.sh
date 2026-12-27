@@ -2610,8 +2610,8 @@ STUB
     for case in letsencrypt:selfsigned:yes zerossl:selfsigned:yes selfsigned:selfsigned:no letsencrypt:public:no; do
       IFS=: read -r SSL_PROVIDER CERTIFICATE_MODE expected <<<"$case"
       out=$(URL=www.example.com DOMAIN=example.com AUTOPACKAGEUPDATE=NO setupdone 2>&1)
-      grep -qxF 'phpMyAdmin: https://www.example.com/phpmyadmin/' <<< "$out" ||
-        { fail "the summary must use the HTTPS site vhost and directory URL"; exit 1; }
+      grep -qxF 'phpMyAdmin: Web access disabled by default' <<< "$out" ||
+        { fail "the summary must describe the disabled phpMyAdmin route"; exit 1; }
       if [[ "$expected" == yes ]]; then
         grep -q "The $SSL_PROVIDER certificate could not be issued or installed" <<<"$out" &&
           grep -q "skip the TLS check until the real one is in place" <<<"$out" ||

@@ -72,9 +72,12 @@ accepted "an older kvsctl minimum" 26.11.0 "$(variant kvsctl-older KVSCTL_MIN=26
 accepted "the kvsctl of the release" 26.11.0 "$(variant kvsctl-same KVSCTL_MIN=26.11.0)"
 grep -Fqx 'kvsctl min:   26.11.0' "$TEST_DIR/out.log" || fail "the log does not show the kvsctl minimum: $(cat "$TEST_DIR/out.log")"
 accepted "the release a candidate leads to" 26.11.0-rc1 "$(variant kvsctl-candidate KVSCTL_MIN=26.11.0)"
-# The file the repository ships, once its NOTES line is written.
+# The file the repository ships, once its NOTES line is written. It is checked
+# as the oldest release it can describe, the one its KVSCTL_MIN names: the tag
+# is unknown here, and the prepare job checks the file against it.
 { cat "$ROOT_DIR/.github/release.env"; printf 'NOTES="A line of notes"\n'; } > "$TEST_DIR/shipped.env"
-accepted "the shipped release.env" 26.11.0 "$TEST_DIR/shipped.env"
+shipped_version=$(sed -n 's/^KVSCTL_MIN=\(.*\)$/\1/p' "$ROOT_DIR/.github/release.env")
+accepted "the shipped release.env" "${shipped_version:-26.11.0}" "$TEST_DIR/shipped.env"
 echo "PASS: a complete release.env is accepted"
 
 refused "empty notes" 26.11.0 "$(variant no-notes 'NOTES=""')" "NOTES is empty"

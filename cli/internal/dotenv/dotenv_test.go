@@ -128,8 +128,8 @@ var parityCases = []struct {
 		want: map[string]string{"DOMAIN": "example.com", "SITE_PREFIX": "kvs-example"},
 	},
 	{
-		name: "a key named export, and export alone on a line",
-		data: "export=1\nexport\nAFTER=2\n",
+		name: "a key named export",
+		data: "export=1\nAFTER=2\n",
 		want: map[string]string{"export": "1", "AFTER": "2"},
 	},
 	{
@@ -219,11 +219,23 @@ func TestParseReadsWhatComposeReads(t *testing.T) {
 	}
 }
 
+// Older Compose releases ignored a line with only the export keyword.
+// 5.8.1 rejects it as an empty key. Require a name on all versions so a
+// file accepted by kvsctl can pass a later Compose upgrade.
+func TestRefuseEmptyKeys(t *testing.T) {
+	for _, line := range []string{"export", "export   \r", "=value", ": value", "export =1"} {
+		data := []byte("export=1\n" + line + "\nAFTER=2\n")
+		if _, err := Parse(data, nil); err == nil || !strings.Contains(err.Error(), "key cannot be empty") {
+			t.Errorf("empty key in %q returned %v", line, err)
+		}
+	}
+}
+
 // TestComposeParity runs docker compose itself on every case, with the
 // environment kvsctl gives it, and compares what it reads with Parse. It
 // needs docker compose (no engine: config reads files only), and runs when
 // KVSCTL_COMPOSE_PARITY=1, so the suite does not depend on the version of
-// compose of the machine running it. Compose 2.30.0 to 5.6.0 pass it; an
+// compose of the machine running it. Compose 2.30.0 to 5.6.0 and 5.8.1 pass it. An
 // older one fails it with its own message: 2.29.7 refuses the key
 // DOTS.AND-DASH, and 2.27.0 has no config --environment.
 func TestComposeParity(t *testing.T) {

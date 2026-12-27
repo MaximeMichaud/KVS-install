@@ -40,6 +40,13 @@ func (r *Runner) stopWriters(ctx context.Context, j *instance.Journal) error {
 	if err != nil {
 		return fmt.Errorf("the services of the stack could not be listed, none was stopped: %w", err)
 	}
+	services = slices.DeleteFunc(services, func(s string) bool { return s == mariadbService })
+	return r.stopServices(ctx, j, services, "once the database is replayed")
+}
+
+// stopServices stops the services named that run, the site down until, as
+// the log says it, they start again.
+func (r *Runner) stopServices(ctx context.Context, j *instance.Journal, services []string, until string) error {
 	states, err := r.Docker.Containers(ctx, r.Inst.ProjectName())
 	if err != nil {
 		return fmt.Errorf("the containers of the stack could not be read, none was stopped: %w", err)
@@ -52,7 +59,7 @@ func (r *Runner) stopWriters(ctx context.Context, j *instance.Journal) error {
 	}
 	var stop []string
 	for _, s := range services {
-		if s != mariadbService && running[s] {
+		if running[s] {
 			stop = append(stop, s)
 		}
 	}
@@ -63,7 +70,7 @@ func (r *Runner) stopWriters(ctx context.Context, j *instance.Journal) error {
 	if err := r.Inst.SaveJournal(j); err != nil {
 		return fmt.Errorf("the journal could not be updated, no service was stopped: %w", err)
 	}
-	r.log("stopping " + strings.Join(stop, ", ") + ": the site is down until they start again, once the database is replayed")
+	r.log("stopping " + strings.Join(stop, ", ") + ": the site is down until they start again, " + until)
 	return dockerx.Compose(ctx, r.Inst.DockerDir, r.log, append([]string{"stop"}, stop...)...)
 }
 
@@ -160,7 +167,7 @@ func (r *Runner) Restore(ctx context.Context, state *instance.State, archive str
 	if err := backup.CheckHistoryCompatibility(ctx, archive, r.mariadbContainer()); err != nil {
 		return err
 	}
-	failing, err := r.failingBefore(ctx)
+	failing, err := r.failingBefore(ctx, "restore")
 	if err != nil {
 		return err
 	}
@@ -241,10 +248,10 @@ func (r *Runner) Restore(ctx context.Context, state *instance.State, archive str
 }
 
 // failingBefore names the services that are unhealthy, restarting or
-// stopped before a restore changes anything. The verification it ends with
+// stopped before a restore, or a move of the plugin backups, changes anything. The verification it ends with
 // leaves them out, as a restore does not repair them, and the log names
 // them; a MariaDB in that state refuses the restore before.
-func (r *Runner) failingBefore(ctx context.Context) ([]string, error) {
+func (r *Runner) failingBefore(ctx context.Context, run string) ([]string, error) {
 	services, err := dockerx.ActiveServices(ctx, r.Inst.DockerDir)
 	if err != nil {
 		return nil, fmt.Errorf("the services of the stack could not be listed (%w): nothing was changed", err)
@@ -254,7 +261,7 @@ func (r *Runner) failingBefore(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("the containers of the stack could not be read (%w): nothing was changed", err)
 	}
 	if len(failing) > 0 {
-		r.log("not healthy before the restore, so left out of its verification: " + strings.Join(problems, "; "))
+		r.log("not healthy before the " + run + ", so left out of its verification: " + strings.Join(problems, "; "))
 	}
 	return failing, nil
 }

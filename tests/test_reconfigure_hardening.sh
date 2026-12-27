@@ -658,6 +658,11 @@ case "${1:-}" in
             fi
             exit "${MOCK_ACME_INSPECT_STATUS:-0}"
         fi
+        # What acme.sh 3.1.8 and later do.
+        if [[ "$joined" == *' acme.sh --issue '*' --keylength ec-256 '* && "$joined" != *' --force '* ]]; then
+            printf '%s\n' '--keylength ec-256 is no longer recommended'
+            exit 1
+        fi
         if [[ "$joined" == *' kvs-acme acme.sh --issue '* ]]; then
             printf '%s\n' "${MOCK_ISSUE_OUTPUT:-Certificate issued}"
             if { [ "${MOCK_ISSUE_STATUS:-0}" -eq 0 ] ||
@@ -1320,7 +1325,7 @@ set_env_value "$TEST_ROOT/apex-sans" DOMAIN example.com
 run_case apex-sans
 assert_success "apex public reconfiguration"
 assert_contains "$LAST_DIR/docker.calls" \
-    'acme.sh --issue -d example.com --webroot /var/www/_letsencrypt --keylength ec-256 --accountemail admin@example.com -d www.example.com --server letsencrypt' \
+    'acme.sh --issue -d example.com --webroot /var/www/_letsencrypt --keylength ec-384 --accountemail admin@example.com -d www.example.com --server letsencrypt' \
     "the apex issuance did not request the exact domain and www SANs"
 
 # ZeroSSL is explicit, receives the email, and a provider transition is forced.

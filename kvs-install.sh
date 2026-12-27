@@ -2453,8 +2453,10 @@ function install_acme.sh() {
     mkdir -p /var/www/_letsencrypt && chown www-data /var/www/_letsencrypt
     service nginx restart
 
-    # Build acme.sh command based on provider
-    ACME_ARGS="--issue $(certificate_domain_names) -w /var/www/_letsencrypt --keylength ec-256"
+    # Build acme.sh command based on provider. The clone above is the current
+    # acme.sh, which refuses an ec-256 key without --force since 3.1.8; every
+    # version takes ec-384. A certificate that is still valid is kept as it is.
+    ACME_ARGS="--issue $(certificate_domain_names) -w /var/www/_letsencrypt --keylength ec-384"
 
     # shellcheck disable=SC2086  # Intentional word splitting for multiple flags
     issue_site_certificate /root/.acme.sh/acme.sh $ACME_ARGS "${server_args[@]}" || return $?
@@ -2993,7 +2995,7 @@ function setupdone() {
     echo "${red}The ${SSL_PROVIDER} certificate could not be issued or installed: the site uses a self-signed one for now,${normal}"
     echo "${red}and the local KVS storage servers skip the TLS check until the real one is in place (see the warning of the acme.sh step in /root/kvs-install.log).${normal}"
   fi
-  echo "${cyan}phpMyAdmin: ${green}https://$URL/phpmyadmin/"
+  echo "${cyan}phpMyAdmin: ${green}Web access disabled by default"
   echo "${cyan}Database: ${green}$DOMAIN"
   echo "${cyan}User: ${green}$DOMAIN"
   echo "${cyan}Password: ${green}$databasepassword"

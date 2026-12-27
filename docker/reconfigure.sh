@@ -1697,11 +1697,13 @@ issue_and_install_public_certificate() {
     local force_issuance=false
     local -a issue_args
 
+    # ec-384 for the reason given in setup.sh: acme.sh 3.1.8 and later refuse
+    # ec-256 without --force.
     issue_args=(
         acme.sh --issue
         -d "$DOMAIN"
         --webroot /var/www/_letsencrypt
-        --keylength ec-256
+        --keylength ec-384
         --accountemail "$EMAIL"
     )
     if include_www_for_domain; then

@@ -227,13 +227,19 @@ holds "$go" "govulncheck must check kvsctl, in a version of its own" \
 # tests run the MariaDB of the lock, the .env tests read the example, which
 # they compare with docker compose, and the entrypoints, and a test runs the
 # publish check on the compose file, the lock and release.env through
-# release-images.sh. A push that changes one of them runs the kvsctl tests
+# release-images.sh. The backup tests run the real PHP migration from init.
+# A push that changes one of them runs the kvsctl tests
 # too. A pull request runs them whatever it changes: main requires their
 # check before a pull request merges, and a check that never starts would
 # hold it forever.
 holds "$go" "the kvsctl tests must run on a push that changes kvsctl or a file of the repository they read" \
     '($read - .on.push.paths) == []' \
-    --argjson read '["cli/**", "docker/images.lock", "docker/docker-compose.yml", "docker/.env.example", "docker/php/docker-entrypoint.sh", "docker/cron/docker-entrypoint.sh", ".github/release.env", ".github/scripts/release-images.sh"]'
+    --argjson read '["cli/**", "docker/images.lock", "docker/docker-compose.yml", "docker/.env.example", "docker/php/docker-entrypoint.sh", "docker/cron/docker-entrypoint.sh", "docker/init/lib/private-backups.php", ".github/release.env", ".github/scripts/release-images.sh"]'
+holds "$go" "the kvsctl tests need a PHP CLI with fsync for backup migration" \
+    '.jobs.build.steps
+        | (map((.run // "") | contains("php -n -r") and contains("function_exists(\"fsync\")")) | index(true)) as $php
+        | (map(.run == "go test -race ./...") | index(true)) as $test
+        | $php != null and $test != null and $php < $test'
 holds "$go" "the kvsctl tests must run on every pull request, with no filter" \
     '.on | has("pull_request") and .pull_request == null'
 # The test that reads the example runs only with KVSCTL_COMPOSE_PARITY=1,

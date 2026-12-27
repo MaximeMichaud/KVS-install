@@ -76,6 +76,12 @@ location = /php-check {
     fastcgi_pass unix:/run/php/php8.3-fpm.sock;
     fastcgi_param SCRIPT_FILENAME $document_root/php-check.php;
 }
+rewrite ^/fixture-style$ /template/example.css last;
+rewrite ^/fixture-settings$ /admin/data/example.dat last;
+location ^~ /template/ { return 200 "fixture"; }
+location /admin/data/ {
+    location ~ \.dat$ { return 200 "fixture"; }
+}
 include members-area.conf;
 NGINX
 fi
@@ -130,11 +136,15 @@ pm = static
 pm.max_children = 1
 catch_workers_output = yes
 FPM
+# The source adapter installs the destination checks in recovered handlers.
+# shellcheck disable=SC2016  # Nginx variables.
+sed -n '/^map \$uri \$kvs_private_path {$/,/^}$/p' "$ROOT_DIR/conf/nginx/templates/kvs.conf.tpl" > path-policy.conf
 cat > nginx.conf <<'NGINX'
 pid /tmp/nginx.pid;
 error_log /dev/stderr notice;
 events {}
 http {
+    include /fixture/path-policy.conf;
     access_log /dev/stdout;
     client_body_temp_path /tmp/client;
     proxy_temp_path /tmp/proxy;
@@ -205,6 +215,8 @@ check_routes() {
     assert_http '/limited/item?preview=yes' 200 preview
     assert_http /missing 404
     if [ "$NGINX_IMPORT_TEST_MODE" = source ]; then
+        assert_http /fixture-style 403
+        assert_http /fixture-settings 403
         assert_http /php-check 404
         assert_http /members/originals/photo.jpg 404
         assert_http /members/7/thumbs/photo.jpg 200 'public thumbnail'

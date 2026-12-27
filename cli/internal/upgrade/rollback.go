@@ -222,6 +222,7 @@ func (r *Runner) undo(ctx context.Context, state *instance.State, j *instance.Jo
 		r.log("the rollback could not be added to the history: " + err.Error())
 	}
 	r.dropJournal()
+	r.noteReturned(j)
 	r.done(StepRollbck, state.Label(j.From)+" is back and healthy")
 	return nil
 }
@@ -619,9 +620,17 @@ func (r *Runner) Rollback(ctx context.Context, state *instance.State) (err error
 	if err := r.rollbackMariaDB(ctx, state, replay); err != nil {
 		return err
 	}
+	returning, err := r.backupsToReturn(ctx, state, prevDir)
+	if err != nil {
+		return err
+	}
 	if !r.Opts.Yes {
+		question := r.rollbackQuestion(state, replay, taken)
+		if returning != nil {
+			question += returning.returnQuestion(state.Label(state.Previous))
+		}
 		r.start(StepConfirm, fmt.Sprintf("Roll %s back from %s to %s?", r.Inst.Domain(), state.Label(state.Current), state.Label(state.Previous)))
-		if !r.Reporter.Confirm(ctx, r.rollbackQuestion(state, replay, taken)) {
+		if !r.Reporter.Confirm(ctx, question) {
 			r.fail(StepConfirm, "cancelled")
 			return errors.New("rollback cancelled, nothing was changed")
 		}
@@ -697,11 +706,20 @@ func (r *Runner) Rollback(ctx context.Context, state *instance.State) (err error
 	}
 
 	r.start(StepApply, "files of "+state.Label(state.Previous))
+	if returning != nil {
+		if err := r.returnBackups(ctx, j, returning); err != nil {
+			r.failStep(StepApply, err)
+			r.giveUp(ctx, j)
+			r.noteReturned(j)
+			return fmt.Errorf("the archives of the backup plugin could not come back into the site: %w; no release file was changed, the stack is still on %s", err, state.Label(state.Current))
+		}
+	}
 	if err := r.syncFiles(prevDir, state.PreviousFiles, state.Files, j); err != nil {
 		var conflict *release.ConflictError
 		if errors.As(err, &conflict) {
 			r.failStep(StepApply, err)
 			r.giveUp(ctx, j)
+			r.noteReturned(j)
 			return fmt.Errorf("no release files were changed, the stack is still on %s: %w", state.Label(state.Current), err)
 		}
 		return partWay(StepApply, err)
@@ -1296,6 +1314,12 @@ func (r *Runner) Recover(ctx context.Context, state *instance.State) (err error)
 		r.done(StepConfirm, "yes")
 	}
 	if recording {
+		if err := r.settleBackups(ctx, state, j); err != nil {
+			return err
+		}
+		if j.Action == instance.ActionBackups {
+			return r.record(state, j, true)
+		}
 		r.start(StepRecord, state.Label(j.To)+" passed its verification")
 		if err := r.record(state, j, true); err != nil {
 			r.fail(StepRecord, errLine(err))
@@ -1328,6 +1352,9 @@ func (r *Runner) recoverQuestion(ctx context.Context, state *instance.State, j *
 	run := "upgrade"
 	if j.Action == instance.ActionRollback {
 		run = "rollback"
+	}
+	if j.Action == instance.ActionBackups {
+		return "Finish the move of the archives of the backup plugin, and start the services it stopped?"
 	}
 	if j.Phase == instance.PhaseRecord {
 		return fmt.Sprintf("Record the %s to %s, which passed its verification before kvsctl stopped?", run, state.Label(j.To))

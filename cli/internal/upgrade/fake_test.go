@@ -1002,6 +1002,23 @@ type fakeService struct {
 	needs []string
 	// grace is the stop_grace_period of the service, "" for none.
 	grace string
+	// mounts are the volumes of the service, as compose prints them.
+	mounts []fakeMount
+}
+
+type fakeMount struct {
+	Type     string `json:"type"`
+	Source   string `json:"source,omitempty"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// mount adds a "mount:type:source:target[:ro]" field to a service: a later
+// file replaces the mount of the same target, as compose merges them.
+func (s *fakeService) mount(field string) {
+	parts := append(strings.Split(field, ":"), "", "", "")
+	m := fakeMount{Type: parts[0], Source: parts[1], Target: parts[2], ReadOnly: parts[3] == "ro"}
+	s.mounts = append(slices.DeleteFunc(slices.Clone(s.mounts), func(have fakeMount) bool { return have.Target == m.Target }), m)
 }
 
 // overrideNames are the overrides compose loads beside docker-compose.yml
@@ -1010,8 +1027,9 @@ var overrideNames = []string{"compose.override.yml", "compose.override.yaml", "d
 
 // loadProject reads the compose project the way docker compose does, from a
 // format of its own: one "service image [profile] [needs:service]
-// [grace:duration]" line per service, the files COMPOSE_FILE names (later
-// ones override the image), or docker-compose.yml and the override compose
+// [grace:duration] [mount:type:source:target[:ro]]" line per service, the
+// files COMPOSE_FILE names (later ones override the image, unless it is "-",
+// and the mounts), or docker-compose.yml and the override compose
 // finds without it, ${VAR}, ${VAR:-default} and ${VAR:?message} taken from
 // the .env, and the profiles of COMPOSE_PROFILES.
 func (f *fakeDocker) loadProject(dir string) (map[string]fakeService, []string, error) {
@@ -1056,7 +1074,7 @@ func parseProject(contents [][]byte, env map[string]string) (map[string]fakeServ
 				continue
 			}
 			svc := services[fields[0]]
-			if len(fields) > 1 {
+			if len(fields) > 1 && fields[1] != "-" {
 				svc.image = fields[1]
 			}
 			for _, field := range fields[min(len(fields), 2):] {
@@ -1064,6 +1082,8 @@ func parseProject(contents [][]byte, env map[string]string) (map[string]fakeServ
 					svc.needs = append(svc.needs, need)
 				} else if grace, ok := strings.CutPrefix(field, "grace:"); ok {
 					svc.grace = grace
+				} else if mount, ok := strings.CutPrefix(field, "mount:"); ok {
+					svc.mount(mount)
 				} else {
 					svc.profile = field
 				}
@@ -1100,15 +1120,16 @@ func parseProject(contents [][]byte, env map[string]string) (map[string]fakeServ
 }
 
 // projectJSON is docker compose config --format json: the services named,
-// or all of them, with the grace period each sets.
+// or all of them, with the grace period and the mounts each sets.
 func projectJSON(services map[string]fakeService, args []string) cliResponse {
 	type service struct {
-		Image           string `json:"image"`
-		StopGracePeriod string `json:"stop_grace_period,omitempty"`
+		Image           string      `json:"image"`
+		StopGracePeriod string      `json:"stop_grace_period,omitempty"`
+		Volumes         []fakeMount `json:"volumes,omitempty"`
 	}
 	out := map[string]service{}
 	for name, svc := range services {
-		out[name] = service{Image: svc.image, StopGracePeriod: svc.grace}
+		out[name] = service{Image: svc.image, StopGracePeriod: svc.grace, Volumes: svc.mounts}
 	}
 	var named []string
 	for i := 0; i < len(args); i++ {

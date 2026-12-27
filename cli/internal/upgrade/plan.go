@@ -754,6 +754,7 @@ func (r *Runner) planBundle(ctx context.Context, plan *Plan, state *instance.Sta
 	if !ok {
 		return nil
 	}
+	r.planBackups(plan, compose)
 	return r.targetServices(ctx, compose)
 }
 
@@ -946,11 +947,13 @@ func preflightProblem(s dockerx.ContainerState, now time.Time) string {
 // fails before anything changed. active is nil when compose could not list
 // the services, and every image then counts; coming is nil when the
 // services of the target could not be told, and the ones compose runs now
-// count.
+// count. The image of kvs-init counts when the upgrade moves the archives of
+// the backup plugin, the one thing an upgrade runs it for.
 func (r *Runner) planImages(ctx context.Context, plan *Plan, running map[string]dockerx.ServiceImage, active, coming map[string]bool) {
 	local, _ := r.Docker.LocalDiffIDs(ctx)
 	for _, img := range plan.Images {
-		item := PlanImage{Image: img, Active: active == nil || active[img.Service] || coming[img.Service]}
+		item := PlanImage{Image: img, Active: active == nil || active[img.Service] || coming[img.Service] ||
+			(img.Service == backupMover && plan.MovesBackups && !plan.BackupsBlocked)}
 		if svc, ok := running[img.Service]; ok {
 			item.Running = svc.Image
 			for _, d := range svc.Digests {
@@ -995,6 +998,19 @@ func missingBytes(img manifest.Image, local map[string]bool) int64 {
 // stand in for it to give paths filesystems and free space of their own.
 var measure = diskspace.Measure
 
+// pulledRoom is what the images to pull take on disk, from what they
+// download. An image unpacks to 2.4 to 3.7 times its download, and those of
+// a whole release to 3 times it, counted as 3.5 here. The containerd image
+// store also keeps the download itself (kept), where the older stores of
+// Docker delete it once unpacked. An estimate too low lets the pull fill the
+// disk of a running MariaDB, which takes the site down.
+func pulledRoom(bytes int64, kept bool) (room int64, what string) {
+	if kept {
+		return bytes * 9 / 2, fmt.Sprintf("the images to pull (%s, counted 4.5 times for the download and its unpacked layers)", humanBytes(bytes))
+	}
+	return bytes * 7 / 2, fmt.Sprintf("the images to pull (%s, counted 3.5 times for their unpacked layers)", humanBytes(bytes))
+}
+
 // planDisk measures what the upgrade writes, filesystem by filesystem: the
 // images it pulls, the bundle and the files it unpacks and lays, the
 // backup, and for a one-way upgrade the second copy of the database a
@@ -1021,20 +1037,22 @@ func (r *Runner) planDisk(ctx context.Context, plan *Plan) {
 		// its filesystem free.
 		backup bool
 	}
-	pulled := fmt.Sprintf("the images to pull (%s, counted twice for their unpacked layers)", humanBytes(plan.Bytes))
 	var needs []need
 	switch layers, at, err := layerSpace(plan.DockerRoot); {
 	case layers != "":
 		// The layers go to the filesystem of containerd, and the root of
 		// the engine keeps the margin for what the engine writes itself.
+		room, pulled := pulledRoom(plan.Bytes, true)
 		needs = append(needs,
-			need{path: layers, at: at, bytes: plan.Bytes * 2, what: pulled + ", which containerd keeps", images: true},
+			need{path: layers, at: at, bytes: room, what: pulled + ", which containerd keeps", images: true},
 			need{path: plan.DockerRoot, bytes: gib, what: "1 GiB for the engine"})
 	default:
 		if err != nil {
 			plan.DiskUnknown = append(plan.DiskUnknown, fmt.Sprintf("%s: they are counted under %s", err, plan.DockerRoot))
 		}
-		needs = append(needs, need{path: plan.DockerRoot, bytes: plan.Bytes*2 + gib, what: pulled + " and 1 GiB for the engine", images: true})
+		// A store that could not be read is counted as the larger one.
+		room, pulled := pulledRoom(plan.Bytes, err != nil)
+		needs = append(needs, need{path: plan.DockerRoot, bytes: room + gib, what: pulled + " and 1 GiB for the engine", images: true})
 	}
 	needs = append(needs, need{path: r.Inst.StateDir(), bytes: plan.Target.Bundle.Size*3 + 200*mib, what: fmt.Sprintf("the bundle (%s) downloaded, unpacked and laid, and 200 MiB", humanBytes(plan.Target.Bundle.Size))})
 	if !r.Opts.SkipBackup {

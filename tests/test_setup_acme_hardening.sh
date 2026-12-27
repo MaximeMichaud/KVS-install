@@ -137,6 +137,11 @@ docker() {
         [ "${4:-}" = acme ] && [ "${5:-}" = acme.sh ]; then
         case "${6:-}" in
             --issue)
+                # What acme.sh 3.1.8 and later do.
+                if [[ " $* " == *' --keylength ec-256 '* && " $* " != *' --force '* ]]; then
+                    printf '%s\n' '--keylength ec-256 is no longer recommended'
+                    return 1
+                fi
                 printf '%s\n' "${MOCK_ISSUE_OUTPUT:-Cert success}"
                 return "${MOCK_ISSUE_STATUS:-0}"
                 ;;
