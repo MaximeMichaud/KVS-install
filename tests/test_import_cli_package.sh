@@ -59,8 +59,18 @@ class LegacyPackageTest(unittest.TestCase):
                                'legacy-package-test', str(LIB), function, *map(str, arguments)],
                               cwd=self.case, env=environment, capture_output=True, text=True, timeout=30)
 
-    def compress(self, data):
-        return subprocess.run([ZSTD, '-q', '-c'], input=data, capture_output=True, check=True).stdout
+    def compress(self, data, *options):
+        return subprocess.run([ZSTD, '-q', '-c', *options], input=data, capture_output=True, check=True).stdout
+
+    def window_frame(self, log):
+        """One raw byte in a frame that asks the decoder for a window of 2**log bytes."""
+        return b'\x28\xb5\x2f\xfd\x00' + bytes([(log - 10) << 3]) + b'\x09\x00\x00x'
+
+    def helper(self):
+        spec = importlib.util.spec_from_file_location('legacy_package_private_test', LIB.with_name('import-cli-package.py'))
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        return helper
 
     def application(self, additions=(), version='7.0.0', encoded=False, duplicate_version=False, setup=None):
         entries = [('admin/include/setup.php',
@@ -371,6 +381,97 @@ class LegacyPackageTest(unittest.TestCase):
         application.write_bytes(application.read_bytes()[:-20])
         self.refusal(self.package(), application, 'zip-truncated')
 
+    def test_consecutive_and_skippable_frames_are_decoded_and_the_dump_is_kept_byte_for_byte(self):
+        skippable = b'\x50\x2a\x4d\x18\x05\x00\x00\x00notes'
+        # The random part spans several reads, and an empty frame does not end the stream.
+        parts = [SQL, b'', os.urandom(700000), b'x' * 262144]
+        payload = skippable + b''.join(self.compress(part) for part in parts) + skippable
+        package, application = self.package(db_payload=payload), self.application()
+        middle = self.package(db_payload=payload)
+        raw = subprocess.run([ZSTD, '-q', '-d', '-c', str(middle)], capture_output=True, check=True).stdout
+        middle.write_bytes(self.compress(raw[:700]) + skippable + self.compress(raw[700:]))
+        for index, source in enumerate([package, middle]):
+            with self.subTest(index=index):
+                stage = self.case / ('frames-' + str(index))
+                stage.mkdir()
+                result = self.call('import_cli_prepare', source, application, stage)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(payload, (stage / 'database.sql.zst').read_bytes())
+                self.assertEqual(b'synthetic media', (stage / 'www/contents/media/name with space.bin').read_bytes())
+        helper = self.helper()
+        self.assertEqual(sum(map(len, parts)), helper.count_database(io.BytesIO(payload), None))
+        # The largest window that the zstd command accepts by default.
+        self.assertEqual(1, helper.count_database(io.BytesIO(self.window_frame(27)), None))
+
+    def test_damaged_frames_are_refused_in_both_compressed_layers(self):
+        application = self.application()
+        sql = SQL * 20000
+        valid = self.compress(sql, '--check')
+        damaged = {'checksum': valid[:-1] + bytes([valid[-1] ^ 1]), 'trailing-data': valid + b'trailing data',
+                   'partial-header': valid + valid[:2], 'second-frame-cut': valid + valid[:-1], 'no-data': b'',
+                   'empty-frame': self.compress(b''), 'window': self.window_frame(28)}
+        for name, payload in damaged.items():
+            with self.subTest(database=name):
+                self.refusal(self.package(db_payload=payload), application, 'database-' + name)
+        for name in ['checksum', 'trailing-data', 'partial-header', 'second-frame-cut', 'no-data']:
+            with self.subTest(outer=name):
+                package = self.package(sql=sql)
+                outer = self.compress(subprocess.run([ZSTD, '-q', '-d', '-c', str(package)], capture_output=True, check=True).stdout, '--check')
+                package.write_bytes({'checksum': outer[:-1] + bytes([outer[-1] ^ 1]), 'trailing-data': outer + b'trailing data',
+                                     'partial-header': outer + outer[:2], 'second-frame-cut': outer + valid[:-1], 'no-data': b''}[name])
+                self.refusal(package, application, 'outer-' + name)
+
+    def test_large_nested_streams_are_decoded_with_bounded_memory(self):
+        block = 16 * 1048576
+        zeros = self.compress(bytes(block))
+        package = self.package(db_payload=zeros * 32)
+        # Both decoders and Python itself stay far below the 512 MiB of decoded SQL.
+        result = subprocess.run([BASH, '-c', 'set -e; ulimit -d 131072; source "$1"; import_cli_inspect "$2" "$3"',
+                                 'bounded-memory', str(LIB), str(package), str(self.application())],
+                                cwd=self.case, capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(513, int(result.stdout.strip().split('\t')[4]))
+
+    def test_an_unavailable_zstandard_library_is_an_explicit_refusal(self):
+        helper = self.helper()
+        stage = self.case / 'no-library'
+        stage.mkdir()
+        package, application = self.package(), self.application()
+        with mock.patch.object(helper.ctypes, 'CDLL', side_effect=OSError('libzstd.so.1: cannot open shared object file')):
+            with self.assertRaisesRegex(OSError, 'libzstd'):
+                helper.materialize(package, application, stage)
+        self.assertEqual([], list(stage.iterdir()))
+
+    def test_zero_length_reads_leave_the_stream_untouched(self):
+        source = io.BytesIO(self.compress(SQL))
+        with self.helper().ZstdReader(source, 'invalid dump') as reader:
+            self.assertEqual(b'', reader.read(0))
+            self.assertEqual(0, source.tell())
+            self.assertEqual(SQL[:1], reader.read(1))
+            self.assertEqual(0, reader.readinto(bytearray()))
+            self.assertEqual(SQL[1:], reader.read())
+
+    def test_a_closed_decoder_is_released_once_and_never_read_again(self):
+        reader = self.helper().ZstdReader(io.BytesIO(self.compress(SQL)), 'unused')
+        reader.close()
+        reader.close()
+        with self.assertRaisesRegex(ValueError, 'closed'):
+            reader.read(1)
+
+    def test_empty_application_files_are_present_files(self):
+        package = self.package()
+        for name in ['admin/include/setup_db.php', 'admin/include/functions_base.php']:
+            with self.subTest(name=name):
+                application = self.application()
+                with zipfile.ZipFile(application) as archive:
+                    entries = [(info, archive.read(info)) for info in archive.infolist()]
+                with zipfile.ZipFile(application, 'w') as archive:
+                    for info, data in entries:
+                        archive.writestr(info, b'' if info.filename == name else data)
+                result = self.call('import_cli_inspect', package, application)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual('no', result.stdout.strip().split('\t')[5])
+
     def test_stage_sentinels_and_symlink_targets_are_never_modified(self):
         package, application = self.package(), self.application()
         stage = self.case / 'stage'
@@ -387,9 +488,7 @@ class LegacyPackageTest(unittest.TestCase):
         self.assertEqual([self.outside / 'sentinel'], list(self.outside.iterdir()))
 
     def test_preparation_failures_or_interrupt_remove_only_owned_outputs(self):
-        spec = importlib.util.spec_from_file_location('legacy_package_private_test', LIB.with_name('import-cli-package.py'))
-        helper = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(helper)
+        helper = self.helper()
         locked = zipfile.ZipInfo('locked/')
         locked.external_attr = (stat.S_IFDIR | 0o400) << 16
         package = self.package()

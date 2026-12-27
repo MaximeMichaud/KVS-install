@@ -3,31 +3,120 @@
 
 import argparse
 import contextlib
+import ctypes
 from decimal import Decimal, InvalidOperation
+import io
 import json
 import math
 import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
-import subprocess
 import sys
 import tarfile
 import tempfile
-import threading
 import unicodedata
 import zipfile
 
 CHUNK = 256 * 1024
 TEXT_LIMIT = 2 * 1024 * 1024
+APPLICATION_TEXTS = ('admin/include/setup.php', 'admin/include/setup_db.php', 'admin/include/version.php')
+APPLICATION_SIGNATURE = 'admin/include/functions_base.php'
 
 
 class InvalidPackage(ValueError):
     """An input cannot be adopted without guessing or unsafe extraction."""
 
 
+class ZstdBuffer(ctypes.Structure):
+    """The layout shared by ZSTD_inBuffer and ZSTD_outBuffer."""
+
+    _fields_ = [('data', ctypes.POINTER(ctypes.c_char)), ('size', ctypes.c_size_t), ('position', ctypes.c_size_t)]
+
+
+def load_zstd():
+    """Declare the streaming decoder of the installed libzstd, part of its stable API."""
+    library = ctypes.CDLL('libzstd.so.1')
+    library.ZSTD_createDStream.argtypes = []
+    library.ZSTD_createDStream.restype = ctypes.c_void_p
+    library.ZSTD_initDStream.argtypes = [ctypes.c_void_p]
+    library.ZSTD_initDStream.restype = ctypes.c_size_t
+    library.ZSTD_decompressStream.argtypes = [ctypes.c_void_p, ctypes.POINTER(ZstdBuffer), ctypes.POINTER(ZstdBuffer)]
+    library.ZSTD_decompressStream.restype = ctypes.c_size_t
+    library.ZSTD_isError.argtypes = [ctypes.c_size_t]
+    library.ZSTD_isError.restype = ctypes.c_uint
+    library.ZSTD_freeDStream.argtypes = [ctypes.c_void_p]
+    library.ZSTD_freeDStream.restype = ctypes.c_size_t
+    return library
+
+
+class ZstdReader(io.RawIOBase):
+    """Decode every Zstandard frame of a binary stream, one bounded chunk at a time."""
+
+    # A frame that is invalid, or still open when the source ends, raises
+    # InvalidPackage(failure). The library keeps its default 128 MiB window
+    # limit, the one of the zstd command.
+    def __init__(self, source, failure, copy=None):
+        """Read compressed bytes and optionally copy them unchanged."""
+        super().__init__()
+        self.decoder = None  # close() also runs when the library cannot be loaded.
+        self.source, self.failure, self.copy = source, failure, copy
+        self.compressed = ctypes.create_string_buffer(CHUNK)
+        self.input = ZstdBuffer(self.compressed, 0, 0)
+        self.library = load_zstd()
+        self.decoder = self.library.ZSTD_createDStream()
+        if not self.decoder:
+            raise RuntimeError('no memory for a Zstandard decoder')
+        # Zero only once a frame is complete, so an empty source is truncated too.
+        self.pending = self.library.ZSTD_initDStream(self.decoder)
+        if self.library.ZSTD_isError(self.pending):
+            self.close()
+            raise InvalidPackage(self.failure)
+
+    def readable(self):
+        """Tell io.RawIOBase that this stream supports reading."""
+        return True
+
+    def close(self):
+        """Release the decoder without closing the source or its copy."""
+        if self.decoder:
+            self.library.ZSTD_freeDStream(self.decoder)
+            self.decoder = None
+        super().close()
+
+    def refill(self):
+        """Make input available and return False at the end of the stream."""
+        if self.input.position < self.input.size:
+            return True
+        size = self.source.readinto(self.compressed)
+        if self.copy is not None:
+            self.copy.write(memoryview(self.compressed)[:size])
+        self.input.size, self.input.position = size, 0
+        return size > 0
+
+    def readinto(self, buffer):
+        """Decode into the supplied buffer and return the number of bytes written."""
+        if self.decoder is None:
+            raise ValueError('read from a closed Zstandard stream')
+        if not buffer:
+            return 0
+        target = (ctypes.c_char * len(buffer)).from_buffer(buffer)
+        output = ZstdBuffer(target, len(buffer), 0)
+        while output.position == 0:
+            more = self.refill()
+            if not more and self.pending == 0:
+                break
+            # Without more input, this call can still flush decoded bytes.
+            self.pending = self.library.ZSTD_decompressStream(self.decoder, output, self.input)
+            stalled = not more and self.pending != 0 and output.position == 0
+            if stalled or self.library.ZSTD_isError(self.pending):
+                raise InvalidPackage(self.failure)
+        return output.position
+
+
 class Members:
     def __init__(self):
+        """Start without any known member."""
         self.names = {}
         self.parents = set()
 
@@ -165,105 +254,100 @@ def copy_bytes(source, destination=None):
             destination.write(chunk)
 
 
+def open_output(target):
+    """Open an output file, or stand in for it when nothing is written."""
+    if target is None:
+        return contextlib.nullcontext()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target.open('wb')
+
+
+def add_directory(target, mode, modes):
+    """Create a directory and defer its permissions until its children exist."""
+    if target is not None:
+        target.mkdir(parents=True, exist_ok=True)
+        modes[target] = safe_mode(mode, 0o755)
+
+
+def application_member(members, member):
+    """Return the validated name of a ZIP member and whether it is a directory."""
+    kind = stat.S_IFMT(member.external_attr >> 16)
+    directory = member.is_dir() or kind == stat.S_IFDIR
+    if kind not in [0, stat.S_IFREG, stat.S_IFDIR] or member.flag_bits & 1:
+        raise InvalidPackage('application ZIP contains a link, special or encrypted member')
+    name = members.add(member.orig_filename, directory)
+    if name in ['metadata.json', 'database.sql.zst']:
+        raise InvalidPackage('application ZIP contains reserved package metadata/SQL')
+    return name, directory
+
+
+def read_application_file(archive, member, name, target):
+    """Read one whole ZIP member and return the leading bytes worth inspecting."""
+    limit = 0
+    if name in APPLICATION_TEXTS:
+        limit = TEXT_LIMIT
+        # zipfile never returns more than the declared size.
+        if member.file_size > limit:
+            raise InvalidPackage('application configuration is too large')
+    elif name == APPLICATION_SIGNATURE:
+        limit = 4096
+    with archive.open(member) as stream, open_output(target) as output:
+        head = stream.read(limit)
+        if output is not None:
+            output.write(head)
+        size = len(head) + copy_bytes(stream, output)
+    if size != member.file_size:
+        raise InvalidPackage('truncated application ZIP member')
+    return head
+
+
+def ioncube_state(signature):
+    """Tell from the leading bytes of a stock file whether the code is encoded."""
+    if signature is None:
+        return 'unknown'
+    if (re.match(rb'\s*<\?php\s+//[0-9a-f]{5,6}', signature)
+            or b"extension_loaded('ionCube Loader')" in signature or b'_il_exec' in signature):
+        return 'yes'
+    return 'no'
+
+
 def read_application(source, www, modes):
-    members, texts, total = Members(), {}, 0
-    wanted = {'admin/include/setup.php', 'admin/include/setup_db.php', 'admin/include/version.php'}
-    signature = None
+    members, heads, total = Members(), {}, 0
     with zipfile.ZipFile(source) as archive:
         for member in archive.infolist():
-            mode = member.external_attr >> 16
-            kind = stat.S_IFMT(mode)
-            directory = member.is_dir() or kind == stat.S_IFDIR
-            if kind not in [0, stat.S_IFREG, stat.S_IFDIR] or member.flag_bits & 1:
-                raise InvalidPackage('application ZIP contains a link, special or encrypted member')
-            name = members.add(member.orig_filename, directory)
+            name, directory = application_member(members, member)
             if name is None:
                 continue
-            if name in ['metadata.json', 'database.sql.zst']:
-                raise InvalidPackage('application ZIP contains reserved package metadata/SQL')
             target = www / name if www is not None else None
+            mode = member.external_attr >> 16
             if directory:
                 if member.file_size != 0:
                     raise InvalidPackage('an application directory contains file data')
-                if target is not None:
-                    target.mkdir(parents=True, exist_ok=True)
-                    modes[target] = safe_mode(mode, 0o755)
+                add_directory(target, mode, modes)
                 continue
-            if target is not None:
-                target.parent.mkdir(parents=True, exist_ok=True)
-            cached = bytearray()
-            with archive.open(member) as stream, (target.open('wb') if target is not None else contextlib.nullcontext()) as output:
-                size = 0
-                while True:
-                    chunk = stream.read(CHUNK)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if output is not None:
-                        output.write(chunk)
-                    if name in wanted:
-                        cached.extend(chunk)
-                        if len(cached) > TEXT_LIMIT:
-                            raise InvalidPackage('application configuration is too large')
-                    elif name == 'admin/include/functions_base.php' and len(cached) < 4096:
-                        cached.extend(chunk[:4096 - len(cached)])
-                if size != member.file_size:
-                    raise InvalidPackage('truncated application ZIP member')
-                total += size
-            if name in wanted:
-                texts[name] = read_text(cached, name)
-            elif name == 'admin/include/functions_base.php':
-                signature = bytes(cached)
+            head = read_application_file(archive, member, name, target)
+            total += member.file_size
+            if name in APPLICATION_TEXTS or name == APPLICATION_SIGNATURE:
+                heads[name] = head
             if target is not None:
                 modes[target] = safe_mode(mode, 0o644)
-    if set(texts) != wanted:
+    if set(APPLICATION_TEXTS) - set(heads):
         raise InvalidPackage('application ZIP is missing setup.php, setup_db.php or version.php')
+    texts = {name: read_text(heads[name], name) for name in APPLICATION_TEXTS}
     version = assignments(texts['admin/include/version.php'], ['project_version'])['project_version']
     if not version:
         raise InvalidPackage('application version.php has no literal project_version')
-    ioncube = 'unknown' if signature is None else 'no'
-    if signature is not None and (re.match(rb'\s*<\?php\s+//[0-9a-f]{5,6}', signature)
-                                  or b"extension_loaded('ionCube Loader')" in signature or b'_il_exec' in signature):
-        ioncube = 'yes'
-    return texts['admin/include/setup.php'], version[0][0], ioncube, total
+    return texts['admin/include/setup.php'], version[0][0], ioncube_state(heads.get(APPLICATION_SIGNATURE)), total
 
 
 def count_database(source, destination):
-    process = subprocess.Popen(['zstd', '-q', '-d', '-c'], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    errors = []
-
-    def feed():
-        try:
-            with destination.open('wb') if destination is not None else contextlib.nullcontext() as output:
-                while True:
-                    chunk = source.read(CHUNK)
-                    if not chunk:
-                        break
-                    if output is not None:
-                        output.write(chunk)
-                    process.stdin.write(chunk)
-        except Exception as error:
-            errors.append(error)
-        finally:
-            with contextlib.suppress(BrokenPipeError):
-                process.stdin.close()
-
-    feeder = threading.Thread(target=feed, daemon=True)
-    feeder.start()
-    try:
-        total = copy_bytes(process.stdout)
-        code = process.wait()
-        feeder.join()
-        if code != 0 or errors or total == 0:
-            raise InvalidPackage('database.sql.zst is empty, invalid or truncated')
-        return total
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait()
-        process.stdout.close()
-        feeder.join(timeout=2)
+    """Validate the entire dump while preserving the original compressed bytes."""
+    failure = 'database.sql.zst is empty, invalid or truncated'
+    with open_output(destination) as output, ZstdReader(source, failure, output) as stream:
+        total = copy_bytes(stream)
+    if total == 0:
+        raise InvalidPackage(failure)
+    return total
 
 
 def json_object(pairs):
@@ -275,78 +359,85 @@ def json_object(pairs):
     return result
 
 
+def package_member(members, member):
+    """Return the validated name of a package member, None for the archive root."""
+    if member.type not in [tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE] or member.sparse is not None or member.size < 0:
+        raise InvalidPackage('package contains a link, sparse or special member')
+    name = members.add(member.name, member.isdir())
+    if name not in [None, 'metadata.json', 'database.sql.zst', 'content'] and not name.startswith('content/'):
+        raise InvalidPackage('unexpected member outside metadata, database and content')
+    return name
+
+
+def read_content(archive, member, target, modes):
+    """Read one content member to its end and return its actual size."""
+    if member.isdir():
+        if member.size != 0:
+            raise InvalidPackage('a package directory contains file data')
+        add_directory(target, member.mode, modes)
+        return 0
+    with archive.extractfile(member) as stream, open_output(target) as output:
+        actual = copy_bytes(stream, output)
+    if actual != member.size:
+        raise InvalidPackage('truncated content member')
+    if target is not None:
+        modes[target] = safe_mode(member.mode, 0o644)
+    return actual
+
+
+def read_metadata(archive, member):
+    """Parse the package metadata without accepting duplicate keys or constants."""
+    if member.size > TEXT_LIMIT:
+        raise InvalidPackage('package metadata is too large')
+    with archive.extractfile(member) as stream:
+        raw = stream.read(TEXT_LIMIT + 1)
+    if len(raw) != member.size:
+        raise InvalidPackage('truncated package metadata')
+    return json.loads(read_text(raw, 'metadata'), object_pairs_hook=json_object,
+                      parse_constant=lambda value: (_ for _ in ()).throw(InvalidPackage('invalid JSON constant')))
+
+
+def read_tar_end(archive):
+    """Require both end records, then read the outer stream to its real end."""
+    # tarfile accepts missing end records; CLI packages must contain both.
+    if archive.fileobj.tell() != archive.offset + 512 or archive.fileobj.read(512) != b'\0' * 512:
+        raise InvalidPackage('truncated tar end records')
+    trailer_bytes = 0
+    while True:
+        chunk = archive.fileobj.read(CHUNK)
+        if not chunk:
+            return
+        trailer_bytes += len(chunk)
+        if chunk.strip(b'\0') or trailer_bytes > 1024 * 1024:
+            raise InvalidPackage('unexpected data after the tar end records')
+
+
 def read_package(source, www, database, modes, mtimes):
-    process = subprocess.Popen(['zstd', '-q', '-d', '-c'], stdin=source, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL)
-    members, metadata, sql_bytes, content_bytes, content_files, included = Members(), None, 0, 0, 0, False
-    try:
-        with tarfile.open(fileobj=process.stdout, mode='r|') as archive:
-            for member in archive:
-                if member.type not in [tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE] or member.sparse is not None or member.size < 0:
-                    raise InvalidPackage('package contains a link, sparse or special member')
-                name = members.add(member.name, member.isdir())
-                if name is None:
-                    continue
-                if name not in ['metadata.json', 'database.sql.zst', 'content'] and not name.startswith('content/'):
-                    raise InvalidPackage('unexpected member outside metadata, database and content')
-                if name.startswith('content/') or name == 'content':
-                    included = True
-                    timestamp = content_mtime_ns(member)
-                    target = www / 'contents' / name[len('content/'): ] if www is not None and name != 'content' else (www / 'contents' if www is not None else None)
-                    if target is not None:
-                        mtimes[target] = timestamp
-                    if member.isdir():
-                        if member.size != 0:
-                            raise InvalidPackage('a package directory contains file data')
-                        if target is not None:
-                            target.mkdir(parents=True, exist_ok=True)
-                            modes[target] = safe_mode(member.mode, 0o755)
-                    else:
-                        if name == 'content':
-                            raise InvalidPackage('content must be a directory')
-                        if target is not None:
-                            target.parent.mkdir(parents=True, exist_ok=True)
-                        with archive.extractfile(member) as stream, (target.open('wb') if target is not None else contextlib.nullcontext()) as output:
-                            actual = copy_bytes(stream, output)
-                        if actual != member.size:
-                            raise InvalidPackage('truncated content member')
-                        content_bytes += actual
-                        content_files += 1
-                        if target is not None:
-                            modes[target] = safe_mode(member.mode, 0o644)
-                elif member.isdir():
-                    raise InvalidPackage('metadata and database must be regular files')
-                elif name == 'metadata.json':
-                    if member.size > TEXT_LIMIT:
-                        raise InvalidPackage('package metadata is too large')
-                    with archive.extractfile(member) as stream:
-                        raw = stream.read(TEXT_LIMIT + 1)
-                    if len(raw) != member.size:
-                        raise InvalidPackage('truncated package metadata')
-                    metadata = json.loads(read_text(raw, 'metadata'), object_pairs_hook=json_object,
-                                          parse_constant=lambda value: (_ for _ in ()).throw(InvalidPackage('invalid JSON constant')))
-                else:
-                    with archive.extractfile(member) as stream:
-                        sql_bytes = count_database(stream, database)
-            # tarfile accepts missing end records; CLI packages must contain both.
-            if archive.fileobj.tell() != archive.offset + 512 or archive.fileobj.read(512) != b'\0' * 512:
-                raise InvalidPackage('truncated tar end records')
-            trailer_bytes = 0
-            while True:
-                chunk = archive.fileobj.read(CHUNK)
-                if not chunk:
-                    break
-                trailer_bytes += len(chunk)
-                if chunk.strip(b'\0') or trailer_bytes > 1024 * 1024:
-                    raise InvalidPackage('unexpected data after the tar end records')
-        if process.wait() != 0:
-            raise InvalidPackage('invalid or truncated outer Zstandard package')
-    finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait()
-        process.stdout.close()
-    return metadata, sql_bytes, content_bytes, content_files, included
+    members, metadata, sql_bytes, content_bytes, included = Members(), None, 0, 0, False
+    with ZstdReader(source, 'invalid or truncated outer Zstandard package') as stream, \
+            tarfile.open(fileobj=stream, mode='r|') as archive:
+        for member in archive:
+            name = package_member(members, member)
+            if name is None:
+                continue
+            if name not in ['metadata.json', 'database.sql.zst']:
+                included = True
+                timestamp = content_mtime_ns(member)
+                target = www / 'contents' / name[len('content/'):] if www is not None else None
+                if target is not None:
+                    mtimes[target] = timestamp
+                if name == 'content' and not member.isdir():
+                    raise InvalidPackage('content must be a directory')
+                content_bytes += read_content(archive, member, target, modes)
+            elif member.isdir():
+                raise InvalidPackage('metadata and database must be regular files')
+            elif name == 'metadata.json':
+                metadata = read_metadata(archive, member)
+            else:
+                with archive.extractfile(member) as payload:
+                    sql_bytes = count_database(payload, database)
+        read_tar_end(archive)
+    return metadata, sql_bytes, content_bytes, included
 
 
 def validate_metadata(metadata, version, included, sql_bytes):
@@ -367,7 +458,7 @@ def validate_metadata(metadata, version, included, sql_bytes):
     database, content = metadata.get('database'), metadata.get('content')
     if not isinstance(database, dict) or database.get('file') != 'database.sql.zst' or not sql_bytes:
         raise InvalidPackage('metadata must name the existing database.sql.zst payload exactly')
-    if not isinstance(content, dict) or type(content.get('included')) is not bool or content['included'] != included:
+    if not isinstance(content, dict) or not isinstance(content.get('included'), bool) or content['included'] != included:
         raise InvalidPackage('content.included does not match the actual content members')
     return source, prefix
 
@@ -407,72 +498,90 @@ def remove_owned_tree(path):
     path.rmdir()
 
 
+def create_private_directory(stage):
+    """Return the checked stage and our own working directory inside it."""
+    absolute = Path(os.path.abspath(stage))
+    if absolute != absolute.resolve(strict=True) or not absolute.is_dir():
+        raise InvalidPackage('stage must be an existing directory without symbolic links')
+    entry = absolute.stat()
+    if entry.st_uid != os.geteuid() or entry.st_mode & 0o022 or any(absolute.iterdir()):
+        raise InvalidPackage('stage must be empty and privately writable by its owner')
+    return absolute, Path(tempfile.mkdtemp(prefix='.cli-package-', dir=absolute))
+
+
+def restore_attributes(modes, mtimes):
+    """Restore times, then modes, from the deepest path up to the root."""
+    # Restore times after child writes, while every parent is still accessible.
+    for path, timestamp in sorted(mtimes.items(), key=lambda item: len(item[0].parts), reverse=True):
+        try:
+            os.utime(path, ns=(path.lstat().st_atime_ns, timestamp), follow_symlinks=False)
+        except OverflowError as error:
+            raise InvalidPackage('content modification time is unsupported by the destination') from error
+        if path.lstat().st_mtime_ns != timestamp:
+            raise InvalidPackage('content modification time is unsupported by the destination')
+    for path, mode in sorted(modes.items(), key=lambda item: len(item[0].parts), reverse=True):
+        os.chmod(path, mode)
+
+
+def publish(private, stage, published):
+    """Move both outputs into the stage, recording each identity before its move."""
+    if {path.name for path in stage.iterdir()} != {private.name}:
+        raise InvalidPackage('stage changed during preparation; refusing publication')
+    for name in ['www', 'database.sql.zst']:
+        origin, destination = private / name, stage / name
+        identity = origin.lstat()
+        published[destination] = identity.st_dev, identity.st_ino
+        if os.path.lexists(destination):
+            raise InvalidPackage('stage publication target already exists')
+        os.rename(origin, destination)
+    remove_owned_tree(private)
+
+
+def discard_outputs(private, published):
+    """Remove only what this run created and return the errors met."""
+    errors = []
+    for path, identity in published.items():
+        try:
+            if os.path.lexists(path):
+                current = path.lstat()
+                if (current.st_dev, current.st_ino) != identity:
+                    raise InvalidPackage('output ownership changed: ' + str(path))
+                remove_owned_tree(path)
+        except (OSError, InvalidPackage) as error:
+            errors.append(str(error))
+    if private is not None and os.path.lexists(private):
+        try:
+            remove_owned_tree(private)
+        except OSError as error:
+            errors.append(str(error))
+    return errors
+
+
 def materialize(package, application, stage):
-    private, published, modes, mtimes = None, {}, {}, {}
+    private, www, database, published, modes, mtimes = None, None, None, {}, {}, {}
     if stage is not None:
-        absolute = Path(os.path.abspath(stage))
-        if absolute != absolute.resolve(strict=True) or not absolute.is_dir():
-            raise InvalidPackage('stage must be an existing directory without symbolic links')
-        entry = absolute.stat()
-        if entry.st_uid != os.geteuid() or entry.st_mode & 0o022 or any(absolute.iterdir()):
-            raise InvalidPackage('stage must be empty and privately writable by its owner')
-        stage = absolute
-        private = Path(tempfile.mkdtemp(prefix='.cli-package-', dir=stage))
+        stage, private = create_private_directory(stage)
     try:
         if private is not None:
-            (private / 'www').mkdir()
+            www, database = private / 'www', private / 'database.sql.zst'
+            www.mkdir()
         with open(package, 'rb') as package_file, open(application, 'rb') as application_file:
             original = file_identity(package_file), file_identity(application_file)
-            www = private / 'www' if private is not None else None
-            database = private / 'database.sql.zst' if private is not None else None
             setup, version, ioncube, app_bytes = read_application(application_file, www, modes)
-            metadata, sql_bytes, content_bytes, content_files, included = read_package(package_file, www, database, modes, mtimes)
+            metadata, sql_bytes, content_bytes, included = read_package(package_file, www, database, modes, mtimes)
             source, prefix = validate_metadata(metadata, version, included, sql_bytes)
             adapted = adapt_setup(setup, source, prefix)
             if original != (file_identity(package_file), file_identity(application_file)):
                 raise InvalidPackage('an input archive changed while it was being read')
-            if www is not None:
+            if private is not None:
                 (www / 'admin/include/setup.php').write_text(adapted, encoding='utf-8')
                 os.chmod(database, 0o600)
-                # Restore times after child writes, while every parent is still accessible.
-                for path, timestamp in sorted(mtimes.items(), key=lambda item: len(item[0].parts), reverse=True):
-                    try:
-                        os.utime(path, ns=(path.lstat().st_atime_ns, timestamp), follow_symlinks=False)
-                    except OverflowError as error:
-                        raise InvalidPackage('content modification time is unsupported by the destination') from error
-                    if path.lstat().st_mtime_ns != timestamp:
-                        raise InvalidPackage('content modification time is unsupported by the destination')
-                for path, mode in sorted(modes.items(), key=lambda item: len(item[0].parts), reverse=True):
-                    os.chmod(path, mode)
-                if {path.name for path in stage.iterdir()} != {private.name}:
-                    raise InvalidPackage('stage changed during preparation; refusing publication')
-                for name in ['www', 'database.sql.zst']:
-                    origin, destination = private / name, stage / name
-                    identity = origin.lstat()
-                    published[destination] = identity.st_dev, identity.st_ino
-                    if os.path.lexists(destination):
-                        raise InvalidPackage('stage publication target already exists')
-                    os.rename(origin, destination)
-                remove_owned_tree(private)
-                private = None
-            return [version, source, prefix, 'yes' if included else 'no',
-                    str(max(1, math.ceil((app_bytes + sql_bytes + content_bytes) / 1048576))), ioncube]
+                restore_attributes(modes, mtimes)
+                publish(private, stage, published)
+        return [version, source, prefix, 'yes' if included else 'no',
+                str(max(1, math.ceil((app_bytes + sql_bytes + content_bytes) / 1048576))), ioncube]
     except BaseException as error:
-        cleanup_errors = []
-        for path, identity in published.items():
-            try:
-                if os.path.lexists(path):
-                    current = path.lstat()
-                    if (current.st_dev, current.st_ino) != identity:
-                        raise InvalidPackage('output ownership changed: ' + str(path))
-                    remove_owned_tree(path)
-            except (OSError, InvalidPackage) as cleanup_error:
-                cleanup_errors.append(str(cleanup_error))
-        if private is not None and os.path.lexists(private):
-            try:
-                remove_owned_tree(private)
-            except OSError as cleanup_error:
-                cleanup_errors.append(str(cleanup_error))
+        cleanup_errors = discard_outputs(private, published)
         if cleanup_errors:
             raise InvalidPackage('preparation failed; cleanup failed and manual cleanup is required: '
                                  + '; '.join(cleanup_errors)) from error

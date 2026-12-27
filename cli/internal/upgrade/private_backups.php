@@ -14,9 +14,18 @@ set_error_handler(static function (int $code): bool {
     throw new RuntimeException('a file operation failed: check the permissions, the free space and the settings of the plugin');
 });
 
-function need(bool $ok, string $why): void
+function need(bool $valid, string $why): void
 {
-    if (!$ok) { throw new RuntimeException($why); }
+    if (!$valid) { throw new RuntimeException($why); }
+}
+
+// Distinguish the KVS default, the managed volume and a custom folder.
+function placeOf(string $folder, string $site, string $store): string
+{
+    if (in_array($folder, ['', "$site/admin/data/backup", '/PATH/admin/data/backup', 'admin/data/backup'], true)) {
+        return 'default';
+    }
+    return preg_match('~^' . preg_quote($store, '~') . '/[0-9a-f]{32}$~D', $folder) ? 'private' : 'custom';
 }
 
 // The folder the plugin is set to, read the way the init step reads it.
@@ -30,13 +39,8 @@ function pluginSettings(string $site, string $store): array
         && is_string($config['backup_folder'] ?? ''), 'the settings of the plugin are not recognized');
     $set = $config['backup_folder'] ?? '';
     $folder = $set === '' ? '' : (rtrim($set, '/') ?: '/');
-    $place = 'custom';
-    if (in_array($folder, ['', "$site/admin/data/backup", '/PATH/admin/data/backup', 'admin/data/backup'], true)) {
-        $place = 'default';
-    } elseif (preg_match('~^' . preg_quote($store, '~') . '/[0-9a-f]{32}$~D', $folder)) {
-        $place = 'private';
-    }
-    return ['file' => $file, 'raw' => $raw, 'config' => $config, 'folder' => $folder, 'place' => $place];
+    return ['file' => $file, 'raw' => $raw, 'config' => $config, 'folder' => $folder,
+        'place' => placeOf($folder, $site, $store)];
 }
 
 // The unfinished copy of a move or of a return that was cut short.
@@ -90,10 +94,10 @@ function toDisk(string $path): void
     }
 }
 
-function same(string $a, string $b): bool
+function same(string $first, string $second): bool
 {
-    return !is_link($a) && !is_link($b) && is_file($a) && is_file($b)
-        && hash_file('sha256', $a) === hash_file('sha256', $b);
+    return !is_link($first) && !is_link($second) && is_file($first) && is_file($second)
+        && hash_file('sha256', $first) === hash_file('sha256', $second);
 }
 
 function replaceFile(string $path, string $bytes): void
@@ -126,37 +130,60 @@ function bringBack(string $source, string $target): void
     }
 }
 
-function returnBackups(string $site, string $store): int
+// A process killed during a copy leaves its unfinished file behind.
+function dropUnfinished(string $dir, string $kind): void
 {
-    $plugin = pluginSettings($site, $store);
-    need($plugin['place'] === 'private', 'the plugin does not use the private volume');
-    $folder = $plugin['folder'];
-    $id = basename($folder);
-    $old = "$site/admin/data/backup";
-    $pending = "$store/.pending";
-    need(!is_link($folder) && is_dir($folder), 'the private folder of the plugin is missing from the volume');
+    foreach (new FilesystemIterator($dir) as $entry) {
+        if (preg_match("/^\\.$kind-[0-9a-f]{24}$/D", $entry->getFilename())) { unlink($entry->getPathname()); }
+    }
+}
+
+// Check that a pending move belongs to this folder before resuming it.
+function hasBegun(string $pending, string $folderId): bool
+{
     need(!is_link($pending), 'the record of an unfinished move is a link');
     $began = file_exists($pending);
-    need(!$began || file_get_contents($pending) === $id, 'the record of an unfinished move names another folder');
+    need(!$began || file_get_contents($pending) === $folderId, 'the record of an unfinished move names another folder');
+    return $began;
+}
+
+function openSiteFolder(string $old): void
+{
     if (!file_exists($old) && !is_link($old)) { mkdir($old, 0700); }
     archives($old);
     toDisk(dirname($old));
-    foreach (new FilesystemIterator($old) as $entry) {
-        if (preg_match('/^\.return-[0-9a-f]{24}$/D', $entry->getFilename())) { unlink($entry->getPathname()); }
-    }
-    // A name both folders hold must be one archive: checked before any change.
-    $names = array_map('strval', array_keys(archives($folder)));
+    dropUnfinished($old, 'return');
+}
+
+// Verify each shared name refers to the same archive before copying anything.
+function missingArchives(array $names, string $folder, string $old): array
+{
     $missing = [];
     foreach ($names as $name) {
         if (!file_exists("$old/$name")) {
             $missing[] = $name;
-        } else {
-            need(same("$folder/$name", "$old/$name"),
-                'an archive in admin/data/backup has the name of a private one and another content');
+            continue;
         }
+        need(same("$folder/$name", "$old/$name"),
+            'an archive in admin/data/backup has the name of a private one and another content');
     }
-    if (!$began) { replaceFile($pending, $id); }
-    else { toDisk($store); }
+    return $missing;
+}
+
+// Record the return, or flush the record of the one that was cut short.
+function recordReturn(string $pending, string $folderId, bool $began): void
+{
+    if ($began) {
+        toDisk(dirname($pending));
+        return;
+    }
+    replaceFile($pending, $folderId);
+}
+
+// Bring the missing archives back, then switch the plugin to the site.
+function switchBack(array $plugin, array $missing, string $old, string $pending, bool $began): void
+{
+    $folder = $plugin['folder'];
     $made = [];
     try {
         foreach ($missing as $name) {
@@ -178,6 +205,10 @@ function returnBackups(string $site, string $store): int
         }
         throw $error;
     }
+}
+
+function removePrivate(array $names, string $folder, string $old): void
+{
     foreach ($names as $name) {
         need(same("$folder/$name", "$old/$name"), 'an archive changed meanwhile, both copies were kept');
         unlink("$folder/$name");
@@ -185,11 +216,27 @@ function returnBackups(string $site, string $store): int
     // Only the verified copies above, and the unfinished one of a move cut
     // short, belong to this move. Leave any operator files or new arrivals in
     // the volume.
-    foreach (new FilesystemIterator($folder) as $entry) {
-        if (preg_match('/^\.copy-[0-9a-f]{24}$/D', $entry->getFilename())) { unlink($entry->getPathname()); }
-    }
+    dropUnfinished($folder, 'copy');
     toDisk($folder);
     if (!(new FilesystemIterator($folder))->valid()) { rmdir($folder); }
+}
+
+function returnBackups(string $site, string $store): int
+{
+    $plugin = pluginSettings($site, $store);
+    need($plugin['place'] === 'private', 'the plugin does not use the private volume');
+    $folder = $plugin['folder'];
+    $folderId = basename($folder);
+    $old = "$site/admin/data/backup";
+    $pending = "$store/.pending";
+    need(!is_link($folder) && is_dir($folder), 'the private folder of the plugin is missing from the volume');
+    $began = hasBegun($pending, $folderId);
+    openSiteFolder($old);
+    $names = array_map('strval', array_keys(archives($folder)));
+    $missing = missingArchives($names, $folder, $old);
+    recordReturn($pending, $folderId, $began);
+    switchBack($plugin, $missing, $old, $pending, $began);
+    removePrivate($names, $folder, $old);
     unlink($pending);
     toDisk($store);
     return count($names);
