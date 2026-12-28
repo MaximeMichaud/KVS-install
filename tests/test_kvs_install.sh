@@ -40,7 +40,7 @@ test_script_on_standard_input_is_refused() {
   output=$(bash -s -- --help < <(cat "$INSTALLER") 2>"$temp_dir/err") || status=$?
   assert_equal 1 "$status" "script on standard input must fail" || return 1
   assert_equal "" "$output" "the refusal must leave stdout empty" || return 1
-  grep -Fq "save the script to a file and run 'sudo bash kvs-install.sh'" "$temp_dir/err" ||
+  grep -Fq "save the script to a file and run 'bash kvs-install.sh' as root" "$temp_dir/err" ||
     fail "missing instructions on stderr: $(cat "$temp_dir/err")" || return 1
 
   output=$(bash <(cat "$INSTALLER") --help </dev/null) &&

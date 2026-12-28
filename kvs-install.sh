@@ -4141,7 +4141,7 @@ main() {
 }
 
 if [[ -z ${BASH_SOURCE[0]:-} ]]; then
-  echo "kvs-install.sh: save the script to a file and run 'sudo bash kvs-install.sh'." >&2
+  echo "kvs-install.sh: save the script to a file and run 'bash kvs-install.sh' as root." >&2
   exit 1
 fi
 
