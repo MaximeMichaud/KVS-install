@@ -918,7 +918,7 @@ func TestImagesShowTheVersions(t *testing.T) {
 			{"mariadb", "12.3.3", "12.3.3", "", 105_000_000},
 			{"cron", "26.10.1-php8.1", "26.10.2-php8.1", "", 0},
 			{"php-fpm", "26.10.1-php8.1", "26.10.2-php8.1", "", 6_000},
-			{"transcript-searchd", "6.3.6", "6.3.6", "unchanged", 0},
+			{"example-service-01", "6.3.6", "6.3.6", "unchanged", 0},
 		}
 		for _, row := range rows {
 			m.apply(upgrade.Event{Kind: upgrade.KindImage, Service: row.name, From: row.from, To: row.to, Message: row.note,
@@ -1021,7 +1021,7 @@ func TestImageMetadataWrapsWithoutDroppingBars(t *testing.T) {
 	for _, width := range []int{40, 80} {
 		_, m := newScreen(nil)
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 40})
-		name := "custom-transcript-search-service"
+		name := "example-service-with-a-long-name"
 		from, to := "2026.10.19-custom-build-before", "2026.10.19-custom-build-after"
 		m.apply(upgrade.Event{Kind: upgrade.KindImage, Service: name, From: from, To: to, Progress: dockerx.Progress{Current: 1000, Total: 2000}})
 		m.apply(upgrade.Event{Kind: upgrade.KindImage, Service: "nginx", From: "26.10.1", To: "26.10.2", Progress: dockerx.Progress{Current: 1000, Total: 2000}})
