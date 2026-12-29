@@ -928,8 +928,9 @@ kvs_find_sites() {
         # Depth 7 reaches the control panel layouts: ISPConfig
         # (clients/client1/web1/web), DirectAdmin (user/domains/domain/
         # public_html) and Hestia (user/web/domain/public_html) put
-        # admin/include/setup.php seven levels under /var/www or /home.
-        done < <(find "$root" -maxdepth 7 -name contents -prune -o -path '*/admin/include/setup.php' -print0 2> /dev/null < /dev/null)
+        # admin/include/setup.php seven levels under /var/www or /home. A
+        # root is followed when it is itself a link to another disk (-H).
+        done < <(find -H "$root" -mindepth 1 -maxdepth 7 -name contents -prune -o -path '*/admin/include/setup.php' -print0 2> /dev/null < /dev/null)
     done
 }
 

@@ -224,6 +224,20 @@ test_an_inclusion_below_an_excluded_path_is_not_called_copied() {
     pass 'an inclusion below an excluded path is not called copied'
 }
 
+# /var/www moved to a larger disk behind a link: find does not enter a
+# starting point that is a link, and no site was found there.
+test_a_search_root_that_is_a_link_is_followed() {
+    local disk="$TEST_DIR/disk" root
+
+    make_site "$disk/contents/www/example.com"
+    ln -s "$disk/contents/www" "$TEST_DIR/var-www"
+    for root in "$TEST_DIR/var-www" "$disk/contents" "$TEST_DIR/var-www:$disk/contents"; do
+        KVS_EXPORT_SEARCH_ROOTS=$root run_export detect --no-size || fail "the site under $root must be found once: $(cat "$ERR")"
+        is site_dir "$disk/contents/www/example.com" "$root"
+    done
+    pass 'a search root that is a link is followed'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
@@ -231,3 +245,4 @@ test_a_computed_database_setting_never_reaches_another_database
 test_double_quoted_values_keep_what_php_keeps
 test_an_exclusion_inside_an_included_path_holds
 test_an_inclusion_below_an_excluded_path_is_not_called_copied
+test_a_search_root_that_is_a_link_is_followed
