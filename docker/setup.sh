@@ -6460,7 +6460,7 @@ select_geoip() {
             echo -e "${YELLOW}Your domain is using Cloudflare's proxy (orange cloud).${NC}"
             echo ""
             echo "Cloudflare provides GeoIP data automatically via CF-IPCountry header,"
-            echo "so downloading MaxMind GeoLite2 database is ${YELLOW}NOT necessary${NC}."
+            echo "so downloading MaxMind GeoLite2 database is NOT necessary."
             echo ""
             echo -e "${GREEN}Recommendation: Skip GeoIP download${NC}"
             echo ""

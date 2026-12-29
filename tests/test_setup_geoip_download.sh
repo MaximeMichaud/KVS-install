@@ -148,3 +148,14 @@ grep -q 'Download failed' <<< "$out" || fail "a directory in place of the databa
 [ -z "$(ls -A "$WORK/directory/geoip/GeoLite2-Country.mmdb")" ] || fail "nothing must be moved into the directory"
 only_files directory 'GeoLite2-Country.mmdb '
 pass "a directory in place of the database is left alone"
+
+# On a site behind Cloudflare, the advice printed the code of a colour as text.
+# shellcheck disable=SC2016
+out=$(cd "$WORK/city" && rm geoip/GeoLite2-City.mmdb && DOMAIN=example.com GEOIP_CHOICE=2 bash -c '
+    YELLOW="\033[0;33m" GREEN="\033[0;32m" CYAN="\033[0;36m" NC="\033[0m"
+    source "$1"
+    detect_cloudflare() { return 0; }
+    select_geoip' _ "$WORK/geoip.sh")
+grep -q 'Cloudflare CDN Detected' <<< "$out" || fail "the Cloudflare advice is missing: $out"
+if grep -F '\033[' <<< "$out"; then fail "the Cloudflare advice prints raw colour codes"; fi
+pass "the Cloudflare advice prints no raw colour code"
