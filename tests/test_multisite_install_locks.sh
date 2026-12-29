@@ -25,7 +25,7 @@ case "$*" in
         if [[ ${PAUSE:-} == yes ]]; then echo ready > "$work/ready"; read -r _ < "$work/release"; fi ;;
     'inspect --format '*ACME_EMAIL*' kvs-caddy') echo ACME_EMAIL=admin@example.com ;;
     'compose -p multi-site -f docker-compose.caddy.yml up -d'|'exec kvs-caddy wget '*|'exec kvs-caddy caddy reload --force '*) ;;
-    'network create kvs-proxy'|'ps --format {{.Names}}'|'compose down') ;;
+    'network create kvs-proxy'|'ps --format {{.Names}}'|'ps -a --filter '*|'compose down') ;;
     *) echo "unexpected docker command: $*" >&2; exit 99 ;;
 esac
 echo "$*" >> "$work/calls"

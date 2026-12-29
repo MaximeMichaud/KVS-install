@@ -104,6 +104,7 @@ export real_docker work
 docker() {
     case "$*" in
         'ps --format {{.Names}}') echo kvs-caddy ;;
+        'ps -a --filter '*working_dir*) return 0 ;;
         'inspect --format '*ACME_EMAIL*' kvs-caddy') echo ACME_EMAIL=admin@example.com ;;
         'compose --profile setup config --format json kvs-init') "$real_docker" "$@" ;;
         'compose ps --status running --quiet cron') return 0 ;;

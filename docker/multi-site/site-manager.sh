@@ -452,6 +452,53 @@ site_project_without_name() {
     printf '%s\n' "${owners:-$default}"
 }
 
+# Another site whose .env gives it <project>. ab.example and a.b.example both
+# derive abexample, so two sites older than COMPOSE_PROJECT_NAME can share the
+# volumes, which carry no directory once "stop" has removed the containers.
+site_sharing_project() {
+    local domain="$1" project="$2" env_file other named
+
+    for env_file in "$SITES_DIR"/*/.env; do
+        [ -f "$env_file" ] || continue
+        other=$(basename "$(dirname "$env_file")")
+        [ "$other" != "$domain" ] || continue
+        named=$(env_file_value "$env_file" COMPOSE_PROJECT_NAME)
+        if [ "$named" = "$project" ] || { [ -z "$named" ] &&
+            { [ "$(compose_default_project "$other")" = "$project" ] ||
+                [ "$(env_file_value "$env_file" SITE_PREFIX)" = "$project" ]; }; }; then
+            printf '%s\n' "$other"
+            return 0
+        fi
+    done
+}
+
+# start and stop act on every container of the project. Refuse while it has
+# some from another site of this installation or from its primary. A directory
+# that no longer exists is a former path of this installation, not a site.
+refuse_other_site_containers() {
+    local domain="$1" site_dir="$2"
+    local project working_dirs wd site_real sites_real docker_real
+
+    project=$(env_file_value "$site_dir/.env" COMPOSE_PROJECT_NAME)
+    [ -n "$project" ] || project=$(compose_default_project "$domain")
+    if ! working_dirs=$(compose_project_working_dirs "$project"); then
+        log_error "Could not list working directories of project ${project}"
+        return 1
+    fi
+    site_real=$(cd "$site_dir" && pwd -P) || return 1
+    sites_real=$(cd "$SITES_DIR" && pwd -P) || return 1
+    docker_real=$(cd "$DOCKER_DIR" && pwd -P) || return 1
+    while IFS= read -r wd; do
+        [ -n "$wd" ] || continue
+        wd=$(cd "$wd" 2>/dev/null && pwd -P) || continue
+        [ "$wd" != "$site_real" ] || continue
+        if [ "$wd" = "$docker_real" ] || [ "${wd%/*}" = "$sites_real" ]; then
+            log_error "Project ${project} of ${domain} has containers from ${wd}. Nothing was changed: give ${domain} its own COMPOSE_PROJECT_NAME in ${site_dir}/.env"
+            return 1
+        fi
+    done <<< "$working_dirs"
+}
+
 ensure_site_prefix_available() {
     local requested_domain="$1"
     local requested_prefix="$2"
@@ -1777,6 +1824,7 @@ start_site() {
     fi
     check_caddy_running
     check_running_caddy_contact || return 1
+    refuse_other_site_containers "$domain" "$site_dir" || return 1
 
     log_info "Starting site: ${domain}"
     cd "$site_dir"
@@ -1922,6 +1970,7 @@ stop_site() {
 
     check_site_files "$site_dir" stopping || return 1
     clear_site_env_overrides "$site_dir"
+    refuse_other_site_containers "$domain" "$site_dir" || return 1
     log_info "Stopping site: ${domain}"
     cd "$site_dir"
     manager_docker compose down
@@ -2071,6 +2120,13 @@ remove_site() {
             exit 1
         fi
     done
+    local sharing_site
+    sharing_site=$(site_sharing_project "$domain" "$remove_project")
+    if [ -n "$sharing_site" ]; then
+        log_error "Refusing 'docker compose down -v' for project ${remove_project}: ${sharing_site} uses that project name too"
+        log_error "Remove aborted to protect its volumes. Give the site that does not own them its own COMPOSE_PROJECT_NAME in ${SITES_DIR}/<domain>/.env, then run remove again"
+        exit 1
+    fi
     if ! working_dirs=$(compose_project_working_dirs "$remove_project"); then
         log_error "Could not list working directories of project ${remove_project}"
         return 1

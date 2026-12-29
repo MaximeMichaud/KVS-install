@@ -123,4 +123,40 @@ bash "$manager" add other.example > "$work/out" 2>&1 || fail "add other.example"
 printf 'yes\ny\n' | bash "$manager" remove other.example > "$work/out" 2>&1 || fail "remove other.example"
 [[ ! -e $work/www/other.example ]] || fail "remove kept a webroot it was told to delete"
 
+# Compose drops the dots of the directory name, so the sites ab.example and
+# a.b.example that an earlier add created both derive the project abexample.
+reset
+legacy_site ab.example
+legacy_site a.b.example
+printf 'abexample\tabexample_mariadb-data\n' > "$work/volumes"
+if printf 'yes\n' | bash "$manager" remove a.b.example > "$work/out" 2>&1; then
+    fail "remove a.b.example deleted the project it shares with ab.example"
+fi
+[[ -s $work/volumes ]] || fail "remove a.b.example deleted the volumes of the stopped ab.example"
+[[ -s $sites/a.b.example/.env && -s $routes/a.b.example.caddy ]] || fail "refused remove deleted files"
+grep -Fq 'ab.example' "$work/out" || fail "remove did not name the site it protects"
+printf 'abexample\t%s\n' "$sites/ab.example" > "$work/containers"
+for action in stop start; do
+    : > "$work/calls"
+    if KVS_ADMIN_PASSWORD=fixture bash "$manager" "$action" a.b.example > "$work/out" 2>&1; then
+        fail "$action a.b.example acted on the containers of ab.example"
+    fi
+    if grep -E '^compose (down|stop|up|--profile setup run)' "$work/calls"; then fail "$action reached the shared project"; fi
+done
+[[ -s $work/containers ]] || fail "stop a.b.example took down ab.example"
+bash "$manager" stop ab.example > "$work/out" 2>&1 || fail "stop of the site that owns the containers"
+[[ ! -s $work/containers ]] || fail "stop left the containers of ab.example"
+# Naming the project of each site settles it.
+printf 'COMPOSE_PROJECT_NAME=%s\n' kvs-a-b-example >> "$sites/a.b.example/.env"
+printf 'yes\n' | bash "$manager" remove a.b.example > "$work/out" 2>&1 || fail "remove after naming the project"
+[[ -s $work/volumes ]] || fail "remove of the renamed project deleted the volumes of ab.example"
+printf 'yes\n' | bash "$manager" remove ab.example > "$work/out" 2>&1 || fail "remove of the remaining site"
+[[ ! -s $work/volumes ]] || fail "remove left the site's own volumes"
+
+# An installation reached under a former path keeps its labels: still its own.
+reset
+bash "$manager" add one.example > "$work/out" 2>&1 || fail "add one.example"
+printf 'kvs-one-example\t%s\n' "$work/former/one.example" > "$work/containers"
+bash "$manager" stop one.example > "$work/out" 2>&1 || fail "stop after the installation moved"
+
 echo "Multi-site isolation tests passed"
