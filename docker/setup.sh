@@ -3692,13 +3692,15 @@ import_prepare_source_nginx_rewrites() {
 # fresh install has no counterpart here, that copy is what a re-run with
 # recreated volumes takes the rules from.
 import_ensure_nginx_rewrites() {
-    local site="${1:-/var/www/$DOMAIN}" target kept previous from rules count temporary
+    local site="${1:-/var/www/$DOMAIN}" target kept previous last from rules count temporary
 
     unset KVS_NGINX_REWRITES_SHA256
     # The record of a sha256 vouched for by an earlier run: this run
-    # writes its own, or none when the init takes the archive's rules.
-    if [ -n "$IMPORT_STAGING" ]; then
-        rm -f -- "$IMPORT_STAGING/${DOMAIN}.nginx_config.vouched" || exit 1
+    # writes its own, or none when the init takes the archive's rules. The
+    # earlier one stays under another name for a site imported in place.
+    last="$IMPORT_STAGING/${DOMAIN}.nginx_config.last"
+    if [ -n "$IMPORT_STAGING" ] && [ -f "$IMPORT_STAGING/${DOMAIN}.nginx_config.vouched" ]; then
+        mv -f -- "$IMPORT_STAGING/${DOMAIN}.nginx_config.vouched" "$last" || exit 1
     fi
     target="$site/_INSTALL/nginx_config.txt"
     kept="$IMPORT_STAGING/${DOMAIN}.nginx_config.txt"
@@ -3775,6 +3777,13 @@ import_ensure_nginx_rewrites() {
     fi
     if ls kvs-archive/KVS_*.zip 1>/dev/null 2>&1; then
         echo "  Nginx rewrites:  from the KVS archive in kvs-archive/"
+        return 0
+    fi
+    # The init deletes _INSTALL once it has the rules: a site imported in
+    # place has no other copy of those it shipped.
+    if [ "${IMPORT_SOURCE:-}" = directory ] && [ -s "$last" ] && import_same_path "$IMPORT_SITE_DIR" "$site"; then
+        import_vouch_nginx_rewrites "$site" "$last" || exit 1
+        echo "  Nginx rewrites:  those the site had at the earlier pass"
         return 0
     fi
     if [ -n "$IMPORT_NGINX_CONFIG" ] && [ -s "$IMPORT_NGINX_CONFIG" ]; then

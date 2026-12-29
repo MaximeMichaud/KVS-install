@@ -88,6 +88,41 @@ test_the_archive_is_optional_but_must_match_the_site() {
     pass "the archive is optional but must match the site"
 }
 
+# The init deletes _INSTALL once it has the rules. A site imported from
+# its own directory in /var/www has no other copy, so the same command run
+# again must take them from the record of the pass before.
+test_a_repeated_in_place_import_keeps_the_rules_the_site_shipped() {
+    local site="$TEST_DIR/in-place" pass_name
+
+    fresh_workdir
+    rm -rf "$IMPORT_STAGING"
+    IMPORT_SOURCE=directory
+    IMPORT_SITE_DIR=$site
+    mkdir -p "$site/_INSTALL"
+    echo "rewrite ^/shipped$ /shipped.php last;" > "$TEST_DIR/shipped.txt"
+    cp "$TEST_DIR/shipped.txt" "$site/_INSTALL/nginx_config.txt"
+    for pass_name in first second third; do
+        (import_ensure_nginx_rewrites "$site"; printf '%s' "${KVS_NGINX_REWRITES_SHA256:-}" > "$TEST_DIR/sum") > "$TEST_DIR/out" 2>&1 ||
+            fail "the $pass_name pass stopped: $(cat "$TEST_DIR/out")"
+        cmp "$TEST_DIR/shipped.txt" "$site/_INSTALL/nginx_config.txt" || fail "the $pass_name pass lost the rules of the site"
+        [ "$(cat "$TEST_DIR/sum")" = "$(sha256sum < "$TEST_DIR/shipped.txt" | cut -d' ' -f1)" ] ||
+            fail "the init of the $pass_name pass is not given the sha256 of the rules"
+        rm -rf "$site/_INSTALL"
+    done
+
+    # Another source is copied again with its own files: the rules of the
+    # earlier site do not stand in for those it lacks.
+    IMPORT_SITE_DIR="$TEST_DIR/elsewhere"
+    (import_ensure_nginx_rewrites "$site") > "$TEST_DIR/out" 2>&1 && fail "another directory took the rules of the earlier site"
+    grep -q "ERROR: no nginx rewrite rules for the site" "$TEST_DIR/out" || fail "the stop is explained: $(cat "$TEST_DIR/out")"
+    IMPORT_SITE_DIR=$site
+    IMPORT_SOURCE=archive
+    (import_ensure_nginx_rewrites "$site") > "$TEST_DIR/out" 2>&1 && fail "an archive took the rules of the earlier site"
+    unset IMPORT_SOURCE IMPORT_SITE_DIR
+    rm -rf "$site" "$IMPORT_STAGING"
+    pass "a repeated in-place import keeps the rules the site shipped"
+}
+
 test_the_encoding_of_the_imported_site_decides() {
     fresh_workdir
     echo "IONCUBE=YES" > .env
@@ -485,6 +520,7 @@ test_site_rewrite_destinations() (
 
 test_site_rewrite_destinations
 test_the_archive_is_optional_but_must_match_the_site
+test_a_repeated_in_place_import_keeps_the_rules_the_site_shipped
 test_the_encoding_of_the_imported_site_decides
 test_unknown_archive_keeps_the_existing_loader_setting
 test_the_old_configuration_is_saved_next_to_the_import_marker
