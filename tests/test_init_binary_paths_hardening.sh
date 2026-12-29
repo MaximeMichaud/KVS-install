@@ -23,6 +23,7 @@ fail() {
 
 cat > "$TEST_DIR/common.sh" <<'EOF'
 KVS_PATH=${TEST_KVS_PATH:?}
+KVS_INIT_RUN_DIR=$KVS_PATH.init-run
 log_info() { printf '[INFO] %s\n' "$1"; }
 log_warn() { printf '[WARN] %s\n' "$1"; }
 log_error() { printf '[ERROR] %s\n' "$1" >&2; }

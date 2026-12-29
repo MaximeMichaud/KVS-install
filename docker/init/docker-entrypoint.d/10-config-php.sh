@@ -141,6 +141,11 @@ if [ -f "$KVS_PATH/admin/include/setup.php" ]; then
     # Read this before replacing /PATH, which marks a fresh archive.
     configured_project_path=$(setup_php_value project_path)
     configured_project_path=${configured_project_path%/}
+    if [ "$configured_project_path" = "$KVS_PATH" ]; then
+        # Read by 80-manticore.sh, in this run only.
+        install -d -m 0700 "$KVS_INIT_RUN_DIR"
+        : > "$KVS_INIT_RUN_DIR/site-in-place"
+    fi
 
     # A fresh archive names the site "KVS": the domain takes its place while
     # project_path is still the placeholder, which only a fresh archive has.

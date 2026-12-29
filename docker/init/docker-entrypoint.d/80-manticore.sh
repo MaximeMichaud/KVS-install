@@ -32,8 +32,16 @@ if [ "${ENABLE_MANTICORE:-false}" != "true" ]; then
     rm -f \
         "$SCRIPT_DIR/kvs_manticore_search_videos.php" \
         "$SCRIPT_DIR/kvs_manticore_search_albums.php" \
-        "$SCRIPT_DIR/kvs_manticore_search_searches.php" \
-        "$PLUGIN_DATA_DIR/data.dat"
+        "$SCRIPT_DIR/kvs_manticore_search_searches.php"
+    # On a site already in place, settings that do not call this stack's
+    # Manticore are the owner's, for another engine. An import still drops
+    # those of the old server.
+    if [ -f "$KVS_INIT_RUN_DIR/site-in-place" ] && [ -f "$PLUGIN_DATA_DIR/data.dat" ] &&
+        ! grep -Fq 'http://manticore-api' "$PLUGIN_DATA_DIR/data.dat"; then
+        log_info "Manticore disabled; External Search settings kept, they use another engine"
+        exit 0
+    fi
+    rm -f "$PLUGIN_DATA_DIR/data.dat"
     remove_legacy_scripts
     log_info "Manticore disabled; removed generated API scripts and plugin configuration"
     exit 0
