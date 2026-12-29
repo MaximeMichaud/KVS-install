@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
 names = ('validate_domain', 'check_mariadb_stop_grace_period', 'check_cloudflare_configuration', 'parse_publish_endpoint',
-         'publish_address_key', 'resolve_public_port_configuration', 'import_vouch_nginx_rewrites', 'import_resume_nginx_rewrites', 'compose_version_at_least', 'setup_resume_import',
+         'publish_address_key', 'resolve_public_port_configuration', 'import_vouch_nginx_rewrites', 'import_resume_nginx_rewrites', 'compose_version_at_least', 'setup_resume_completed_notice', 'setup_resume_import',
          'setup_resume_assert_database', 'setup_start_runtime_services', 'setup_start_cron', 'import_count_rows',
          'setup_resume_docker_query', 'setup_resume_database_snapshot', 'import_finish', 'import_record_transfers', 'import_remove_transfers', 'import_protect_supplied_dump', 'remove_env_value', 'set_env_value')
 with open(sys.argv[2], 'w') as target:
@@ -40,6 +40,7 @@ RESUME_IMPORT=true
 cat > "$fixture/lib/import-resume.sh" <<'SH'
 import_resume_discover() {
     printf 'discover\n' >> "$CALLS"
+    [ "${FAIL_DISCOVER:-no}" != yes ] || return 1
     IMPORT_STAGED_DUMP=mariadb/init/10-kvs-import.sql
     IMPORT_DB_DUMP=$IMPORT_STAGED_DUMP
 }
@@ -183,6 +184,28 @@ fi
 if grep -q token "$CALLS"; then
     echo 'FAIL: a missing marker must not trigger a dump scan'; exit 1
 fi
+# A run that stopped after it saved the completion receipt (a service that
+# did not start, a session lost while the dump was removed) has nothing left
+# to resume: the refusal says the import is complete and what to run.
+cp .env unfinished.env
+for failure in FAIL_DISCOVER FAIL_MARKER; do
+    if (export "$failure=yes"; setup_resume_import) > "$fixture/unfinished.log" 2>&1; then
+        echo "FAIL: $failure must stop recovery"; exit 1
+    fi
+    if grep -q 'did complete' "$fixture/unfinished.log"; then
+        echo 'FAIL: an import without a receipt was called complete'; exit 1
+    fi
+    printf 'KVS_IMPORT_COMPLETED=2026-10-01T10:00:00Z\n' >> .env
+    if (export "$failure=yes"; setup_resume_import) > "$fixture/completed.log" 2>&1; then
+        echo "FAIL: $failure must stop recovery after completion too"; exit 1
+    fi
+    grep -Fq 'The import did complete on 2026-10-01T10:00:00Z' "$fixture/completed.log" || {
+        echo "FAIL: a completed import is called incomplete ($failure): $(cat "$fixture/completed.log")"; exit 1
+    }
+    cp unfinished.env .env
+done
+rm unfinished.env
+unset KVS_IMPORT_COMPLETED
 : > "$CALLS"
 MARIADB_WAIT_SECONDS=42 setup_resume_import >/dev/null
 grep -Fxq wait:42 "$CALLS"

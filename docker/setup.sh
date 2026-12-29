@@ -1856,6 +1856,14 @@ compose_version_at_least() {
     fi
 }
 
+# The receipt is saved before the marker and the staged dump go, and before
+# the last services are checked: a resume run after that finds neither. The
+# volume is never replaced without dropping the receipt first.
+setup_resume_completed_notice() {
+    [ -n "${KVS_IMPORT_COMPLETED:-}" ] || return 0
+    echo "The import did complete on ${KVS_IMPORT_COMPLETED}, there is nothing left to resume. Run ./setup.sh without --resume-import and without an import source: it keeps the database, finishes the cleanup and starts the services." >&2
+}
+
 setup_resume_import() {
     local key site_info snapshot state project marker resume_library wait_budget="${MARIADB_WAIT_SECONDS:-0}" compose_version
     # The initializers run with "docker compose run --pull missing", which
@@ -1946,11 +1954,11 @@ setup_resume_import() {
     SETUP_RUN_FLAGS=(--pull missing)
     # shellcheck source=lib/import-resume.sh
     source "$resume_library"
-    import_resume_discover mariadb/init "$DOMAIN" "$TABLES_PREFIX" || return 1
+    import_resume_discover mariadb/init "$DOMAIN" "$TABLES_PREFIX" || { setup_resume_completed_notice; return 1; }
     echo "Resuming the staged import with the existing MariaDB container and saved configuration."
     database_wait_ready "$MARIADB_WAIT_SECONDS" || return 1
     setup_resume_assert_database || return 1
-    marker=$(import_resume_marker "$DOMAIN" "$TABLES_PREFIX") || return 1
+    marker=$(import_resume_marker "$DOMAIN" "$TABLES_PREFIX") || { setup_resume_completed_notice; return 1; }
     echo "Checking the final token in the staged dump (compressed SQL is read once; no SQL is replayed)."
     IMPORT_TOKEN=$(import_resume_token "$IMPORT_STAGED_DUMP") || return 1
     [ "$marker" = "$IMPORT_TOKEN" ] || {
