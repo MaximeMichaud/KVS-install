@@ -26,7 +26,8 @@ grep -Fq 'for version in "${MARIADB_LTS_VERSIONS[@]}"; do' "$ROOT_DIR/docker/set
 grep -Fq '[ "$MARIADB_VERSION" != "$MARIADB_DEFAULT_VERSION" ]' "$ROOT_DIR/docker/setup.sh" ||
     fail "the keep-this-version question must compare with MARIADB_DEFAULT_VERSION"
 
-default=$(sed -n -E 's/^ *database_ver=\$\{database_ver:-\$\{DATABASE_VER:-([0-9.]+)\}\}$/\1/p' "$ROOT_DIR/kvs-install.sh")
+# The series an earlier run installed comes before the default.
+default=$(sed -n -E 's/^ *database_ver=\$\{database_ver:-\$\{DATABASE_VER:-\$\{series:-([0-9.]+)\}\}\}$/\1/p' "$ROOT_DIR/kvs-install.sh")
 [ "$default" = "$EXPECTED_DEFAULT" ] || fail "kvs-install.sh headless default is '$default'"
 series=$(sed -n -E 's/^ *database_ver="([0-9.]+)"$/\1/p' "$ROOT_DIR/kvs-install.sh" | tr '\n' ' ' | sed 's/ $//')
 [ "$series" = "$EXPECTED_SERIES" ] || fail "kvs-install.sh menu maps to '$series'"
