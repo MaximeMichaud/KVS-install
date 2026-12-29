@@ -471,7 +471,9 @@ has no place on a production server.
   The download stops past the size the signed
   manifest gives (128 MiB when it gives none) and must match its sha256, and
   its `version` has to run within 10 seconds and name that release before it
-  takes the place of this binary, which is kept as `<path>.previous`. It
+  takes the place of this binary, which is kept as `<path>.previous`. When
+  another `update-cli` replaced the binary in the meantime, it changes
+  nothing and exits 1. It
   reads only the part of the manifest every `kvsctl` reads, so it also works
   on a manifest of a newer format, which `check` and `upgrade` send it to.
   It needs no installation; on a machine that holds one, it refuses while a

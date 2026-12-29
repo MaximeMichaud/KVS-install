@@ -196,8 +196,13 @@ func cliAsset(rel *manifest.Release) (manifest.Asset, error) {
 // filesystem; it stops past the size the signed manifest gives (the most
 // kvsctl takes without one), and is checked by its sha256, then run, before
 // anything else happens. self is copied to self.previous first, which is
-// the way back when the new build misbehaves later.
+// the way back when the new build misbehaves later. A self that another
+// update-cli replaced in the meantime is left alone, and its .previous too.
 func replaceBinary(ctx context.Context, self string, asset manifest.Asset, version string) error {
+	before, err := os.Stat(self)
+	if err != nil {
+		return err
+	}
 	fresh := self + ".new"
 	if err := release.DownloadSized(ctx, asset.URL, asset.SHA256, asset.Size, fresh, nil); err != nil {
 		return fmt.Errorf("download %s: %w; %s is unchanged", asset.URL, err, self)
@@ -208,6 +213,11 @@ func replaceBinary(ctx context.Context, self string, asset manifest.Asset, versi
 	}
 	if err := checkBinary(ctx, fresh, version); err != nil {
 		return fmt.Errorf("%w; %s is unchanged", err, self)
+	}
+	if now, err := os.Stat(self); err != nil {
+		return err
+	} else if !os.SameFile(before, now) {
+		return fmt.Errorf("%s was replaced by another run while this one downloaded %s: it is left as that run put it", self, version)
 	}
 	if err := keepPrevious(self); err != nil {
 		return fmt.Errorf("keep %s as %s.previous: %w; %s is unchanged", self, self, err, self)

@@ -147,6 +147,39 @@ func TestReplaceBinary(t *testing.T) {
 	}
 }
 
+// Two update-cli may run at once, a scheduled one and one typed by hand.
+// The one that ends last leaves what the other did: it would otherwise
+// keep the new binary as <path>.previous, and the way back would be gone.
+func TestReplaceBinaryTwiceAtOnce(t *testing.T) {
+	ctx := context.Background()
+	self := filepath.Join(t.TempDir(), "kvsctl")
+	const running = "#!/bin/sh\necho 'kvsctl 26.10.0 (linux/amd64)'\n"
+	if err := os.WriteFile(self, []byte(running), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	build := fakeBuild(t, "echo 'kvsctl 26.11.0 (linux/amd64)'")
+	data := readFile(t, strings.TrimPrefix(build.URL, "file://"))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// The other run starts and ends during this download.
+		if err := replaceBinary(ctx, self, build, "26.11.0"); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(data))
+	}))
+	defer server.Close()
+	slow := build
+	slow.URL = server.URL
+	if err := replaceBinary(ctx, self, slow, "26.11.0"); err == nil || !strings.Contains(err.Error(), self+" was replaced by another run") {
+		t.Errorf("the run that ends last: %v", err)
+	}
+	if got := readFile(t, self); got != data {
+		t.Errorf("the binary is %q", got)
+	}
+	if got := readFile(t, self+".previous"); got != running {
+		t.Errorf("the previous binary is %q, want the one both runs started from", got)
+	}
+}
+
 // A build that is not a release is always replaced, a release by a newer
 // one only.
 func TestCLIState(t *testing.T) {
