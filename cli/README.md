@@ -858,8 +858,9 @@ images it could not pull or files it could not put back, names
 come back (`kvsctl/releases/<previous>/`, or `kvsctl/checkout/<previous>/`
 for the checkout a release was applied over), with the images, the PHP
 series and the `COMPOSE_FILE` that version ran with, and compose restarts
-the previous images. Everything it needs is checked before its first
-change. The images of the previous version the engine no longer holds, the
+the previous images. `COMPOSE_PROFILES` keeps what was turned on or off
+since; only a `direct-tls` the upgrade added goes. Everything it needs is
+checked before its first change. The images of the previous version the engine no longer holds, the
 image of a service the installed version dropped included, are pulled by
 digest while the site still runs, and a rollback that cannot pull them is
 refused; so is one whose files cannot take their place (a link on their

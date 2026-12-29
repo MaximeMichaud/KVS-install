@@ -32,6 +32,9 @@ const composeFileKey = "COMPOSE_FILE"
 // composeProfilesKey is COMPOSE_PROFILES, the profiles the stack turns on.
 const composeProfilesKey = "COMPOSE_PROFILES"
 
+// directTLSProfile is the profile that runs acme.
+const directTLSProfile = "direct-tls"
+
 // kvsCrontab is the release file the cron image installs the KVS task
 // from.
 const kvsCrontab = "docker/cron/crontab"
@@ -796,16 +799,22 @@ func directTLSProfiles(env map[string]string) string {
 	default:
 		return ""
 	}
+	profiles := splitProfiles(env[composeProfilesKey])
+	if slices.Contains(profiles, directTLSProfile) {
+		return ""
+	}
+	return strings.Join(append(profiles, directTLSProfile), ",")
+}
+
+// splitProfiles are the profiles a COMPOSE_PROFILES turns on.
+func splitProfiles(value string) []string {
 	var profiles []string
-	for _, p := range strings.Split(env[composeProfilesKey], ",") {
+	for _, p := range strings.Split(value, ",") {
 		if p = strings.TrimSpace(p); p != "" {
-			if p == "direct-tls" {
-				return ""
-			}
 			profiles = append(profiles, p)
 		}
 	}
-	return strings.Join(append(profiles, "direct-tls"), ",")
+	return profiles
 }
 
 // cronHandOver reports whether this run hands the site to uid 1000: the

@@ -632,7 +632,8 @@ func (r *Runner) Rollback(ctx context.Context, state *instance.State) (err error
 		return fmt.Errorf("the files of %s cannot take their place: %s; nothing was changed, the stack is still on %s", state.Label(state.Previous), strings.Join(problems, "; "), state.Label(state.Current))
 	}
 	composeFile := r.rollbackComposeFile(state)
-	if err := r.checkSettings(state, prevDir, composeFile); err != nil {
+	settings := r.rollbackSettings(state)
+	if err := r.checkSettings(state, settings, prevDir, composeFile); err != nil {
 		return err
 	}
 	replay, taken, err := r.rollbackDump(state)
@@ -686,7 +687,7 @@ func (r *Runner) Rollback(ctx context.Context, state *instance.State) (err error
 		MariaDB:           r.mariadbMark(ctx),
 		Files:             state.PreviousFiles,
 		ImagesBefore:      r.envBefore(state.Images, state.PreviousImages),
-		ImagesAfter:       withoutComposeFile(state.PreviousImages),
+		ImagesAfter:       withoutComposeFile(settings),
 		ComposeFileBefore: r.Inst.Env[composeFileKey],
 		Pins:              state.ReleaseImages[state.Previous],
 		Ignored:           ignored,
@@ -753,7 +754,7 @@ func (r *Runner) Rollback(ctx context.Context, state *instance.State) (err error
 	if err := r.setComposeFile(composeFile); err != nil {
 		return partWay(StepApply, fmt.Errorf("COMPOSE_FILE: %w", err))
 	}
-	if err := r.restoreEnv(state.PreviousImages, state.Images); err != nil {
+	if err := r.restoreEnv(settings, state.Images); err != nil {
 		return partWay(StepApply, fmt.Errorf(".env: %w", err))
 	}
 	if change := j.CacheChange; change != nil {
@@ -833,6 +834,32 @@ func (r *Runner) rollbackComposeFile(state *instance.State) string {
 	return r.composeFilesFor(state.PreviousFiles)
 }
 
+// rollbackSettings are the settings a manual rollback writes to .env: the
+// ones the previous version ran with, but for COMPOSE_PROFILES, which the
+// upgrade recorded when it added direct-tls. The profiles belong to the
+// operator, who may have turned a service on or changed the cache since: the
+// rollback takes back direct-tls alone, when that version ran without it.
+func (r *Runner) rollbackSettings(state *instance.State) map[string]string {
+	before, had := state.PreviousImages[composeProfilesKey]
+	if _, wrote := state.Images[composeProfilesKey]; !had && !wrote {
+		return state.PreviousImages
+	}
+	was := splitProfiles(before)
+	now := splitProfiles(r.Inst.Env[composeProfilesKey])
+	if !slices.Contains(was, directTLSProfile) {
+		now = slices.DeleteFunc(now, func(p string) bool { return p == directTLSProfile })
+	}
+	if slices.Equal(now, was) {
+		return state.PreviousImages
+	}
+	settings := maps.Clone(state.PreviousImages)
+	if settings == nil {
+		settings = map[string]string{}
+	}
+	settings[composeProfilesKey] = strings.Join(now, ",")
+	return settings
+}
+
 // requiredRe finds the variables a compose file cannot do without:
 // ${VAR:?message}, which needs a value, and ${VAR?message}, which needs the
 // variable set.
@@ -844,18 +871,19 @@ var requiredRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:?)\?`)
 // those files require must have a value in .env as the rollback leaves it.
 // The release override of a version reads its variant images from .env,
 // and a state that does not record them would otherwise end the rollback
-// part way, with the files already laid.
-func (r *Runner) checkSettings(state *instance.State, prevDir, composeFile string) error {
+// part way, with the files already laid. settings are the ones the rollback
+// writes.
+func (r *Runner) checkSettings(state *instance.State, settings map[string]string, prevDir, composeFile string) error {
 	env := maps.Clone(r.Inst.Env)
 	if env == nil {
 		env = map[string]string{}
 	}
 	for key := range state.Images {
-		if _, ok := state.PreviousImages[key]; !ok {
+		if _, ok := settings[key]; !ok {
 			delete(env, key)
 		}
 	}
-	for key, value := range state.PreviousImages {
+	for key, value := range settings {
 		if key != composeFileKey {
 			env[key] = value
 		}
@@ -1267,7 +1295,7 @@ func (r *Runner) recordRollback(state *instance.State, j *instance.Journal, jour
 	state.CacheChange = j.CacheChange
 	state.Current, state.Previous = state.Previous, state.Current
 	state.Files, state.PreviousFiles = state.PreviousFiles, state.Files
-	state.Images = withComposeFile(withoutComposeFile(state.PreviousImages), r.Inst.Env[composeFileKey])
+	state.Images = withComposeFile(j.ImagesAfter, r.Inst.Env[composeFileKey])
 	state.PreviousImages = withComposeFile(j.ImagesBefore, j.ComposeFileBefore)
 	// What the version now running does to the database is only known from
 	// the release it was installed from, which this state no longer names,
