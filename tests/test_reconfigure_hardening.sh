@@ -778,6 +778,11 @@ case "${1:-}" in
                 fi
                 exit "${MOCK_DB_RESTORE_STATUS:-0}"
             fi
+            if [[ "$sql" == *'SELECT COUNT(*) FROM '*" urls NOT REGEXP '(?m)^https?://"* ]]; then
+                record_query_kind verify-external-url "$query_bytes"
+                printf '%s\n' "${MOCK_EXTERNAL_COUNT:-0}"
+                exit "${MOCK_SCALAR_STATUS:-0}"
+            fi
             if [[ "$sql" == *'SELECT COUNT(*) FROM '*" urls REGEXP '(?m)^https://"* ]]; then
                 record_query_kind verify-matching-url "$query_bytes"
                 if [ "${MOCK_EMPTY_MATCHING_COUNT:-false}" != true ]; then
@@ -1533,6 +1538,31 @@ run_case database-mismatch MOCK_SSL_MISMATCH_COUNT=1
 assert_failure "database state mismatch"
 assert_not_contains "$LAST_DIR/output.log" 'Reconfiguration Complete' \
     "a database mismatch reported success"
+
+# An imported site may keep all its storage on other hosts (a CDN, a separate
+# storage server), which the init accepts: no storage URL names this site.
+create_fixture external-storage
+run_case external-storage MOCK_MATCHING_COUNT=0 MOCK_STALE_COUNT=0 \
+    MOCK_SSL_MISMATCH_COUNT=0 MOCK_EXTERNAL_COUNT=2
+assert_success "storage on external hosts only: $(tail -n 3 "$LAST_DIR/output.log")"
+assert_contains "$LAST_DIR/output.log" \
+    'Storage servers use external hosts (2), their URLs are left as they are' \
+    "the external storage was not reported"
+create_fixture external-storage-multi
+set_env_value "$TEST_ROOT/external-storage-multi" MODE multi
+set_env_value "$TEST_ROOT/external-storage-multi" COMPOSE_FILE \
+    'docker-compose.yml:docker-compose.multi.yml'
+run_case external-storage-multi MOCK_RUNNING_NAMES='kvs-php kvs-caddy' \
+    MOCK_MATCHING_COUNT=0 MOCK_STALE_COUNT=0 MOCK_SSL_MISMATCH_COUNT=0 \
+    MOCK_EXTERNAL_COUNT=1
+assert_success "storage on external hosts only in multi mode: $(tail -n 3 "$LAST_DIR/output.log")"
+# Neither this site's canonical URL nor an external host: still a mismatch.
+create_fixture unmatched-storage
+run_case unmatched-storage MOCK_MATCHING_COUNT=0 MOCK_STALE_COUNT=0 \
+    MOCK_SSL_MISMATCH_COUNT=0 MOCK_EXTERNAL_COUNT=0
+assert_failure "storage URLs that match neither this site nor an external host"
+assert_not_contains "$LAST_DIR/output.log" 'Reconfiguration Complete' \
+    "unmatched storage URLs reported success"
 
 create_fixture empty-database-counters
 run_case empty-database-counters \

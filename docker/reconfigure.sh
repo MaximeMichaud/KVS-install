@@ -2217,10 +2217,20 @@ if ! [[ "$MATCHING_URL_COUNT" =~ ^[0-9]+$ ]] ||
     echo -e "${RED}ERROR: Database verification returned invalid counters${NC}"
     exit 1
 fi
-if [ "$MATCHING_URL_COUNT" -lt 1 ] || [ "$STALE_PROJECT_URL_COUNT" -ne 0 ] ||
-    [ "$SSL_MISMATCH_COUNT" -ne 0 ]; then
+if [ "$STALE_PROJECT_URL_COUNT" -ne 0 ] || [ "$SSL_MISMATCH_COUNT" -ne 0 ]; then
     echo -e "${RED}ERROR: Reconfigured database values do not match the requested state${NC}"
     exit 1
+fi
+# An imported site may serve all its storage from other hosts (a CDN, a
+# separate storage server), as the init step 40-configure-database.sh accepts.
+if [ "$MATCHING_URL_COUNT" -lt 1 ]; then
+    if ! EXTERNAL_URL_COUNT=$(run_scalar_query \
+        "SELECT COUNT(*) FROM ${TABLES_PREFIX}admin_servers WHERE urls NOT REGEXP '(?m)^https?://(www[.])?${DOMAIN_PATTERN}(:[0-9]+)?/';") ||
+        ! [[ "$EXTERNAL_URL_COUNT" =~ ^[0-9]+$ ]] || [ "$EXTERNAL_URL_COUNT" -lt 1 ]; then
+        echo -e "${RED}ERROR: Reconfigured database values do not match the requested state${NC}"
+        exit 1
+    fi
+    echo -e "${YELLOW}Storage servers use external hosts (${EXTERNAL_URL_COUNT}), their URLs are left as they are${NC}"
 fi
 if ! run_query \
     "SELECT server_id, urls, streaming_skip_ssl_check FROM ${TABLES_PREFIX}admin_servers;"; then
