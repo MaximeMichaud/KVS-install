@@ -3488,7 +3488,7 @@ kvsctl_data_left_aside() {
 
 # The new clone replaces the installed copy by two renames, so neither ever
 # stands there in part: the installed copy goes to
-# <install dir>.kvs-install.previous and is removed once the new one is in
+# <install dir>.kvs-install.previous and is retired once the new one is in
 # its place.
 #
 # recover_previous_copy <install dir>: finishes a swap cut short between
@@ -3522,17 +3522,71 @@ recover_previous_copy() {
     echo "${cyan}Put the installed copy back into $install_dir: an update that did not finish had set it aside${normal}"
     return 0
   fi
-  remove_previous_copy "$install_dir"
+  retire_previous_copy "$install_dir"
 }
 
-# remove_previous_copy <install dir>: once the new copy is in place. A disk
-# mounted in the old one is left alone.
-remove_previous_copy() {
+# retire_previous_copy <install dir>: once the new copy is in place, moves
+# into it what the previous one holds and the repository does not track, as
+# an update by git leaves it there: the additional sites with their
+# passwords, a Compose override, the import markers, a GeoIP database, the
+# logs. Then the previous copy goes. The index of its own repository tells
+# these files; without one (a release archive, a damaged .git) only the
+# ignore rules do, and a file they do not name may as well come from an
+# older release. Such a file, or one whose place is taken, keeps the previous
+# copy beside the new one, named. Nothing is copied, so a run cut short here
+# is finished by the next one. A disk mounted in the copy is left alone.
+retire_previous_copy() {
+  local install_dir="$1"
   local previous="$1.kvs-install.previous"
+  local -a list=(git -C "$previous" --work-tree="$previous")
+  local -a left=()
+  local path kept=0 complete=no
 
   [[ -d "$previous" ]] || return 0
-  rm -rf --one-file-system -- "$previous" ||
-    echo "${yellow}The new copy is in place, but the previous one could not be removed: $previous${normal}" >&2
+  if [[ -s "$previous/.git/index" ]] && git --git-dir="$previous/.git" ls-files >/dev/null 2>&1; then
+    list+=(--git-dir="$previous/.git" ls-files -z --others)
+  else
+    list+=(--git-dir="$install_dir/.git" ls-files -z --others --exclude-standard)
+    while IFS= read -r -d '' path; do
+      left+=("$path")
+    done < <("${list[@]}" 2>/dev/null)
+    list+=(--ignored)
+  fi
+  # An empty record says the list is whole.
+  while IFS= read -r -d '' path; do
+    if [[ -z "$path" ]]; then
+      complete=yes
+      continue
+    fi
+    path=${path%/}
+    if [[ -d "$install_dir/$path" && ! -L "$install_dir/$path" ]]; then
+      rmdir -- "$install_dir/$path" 2>/dev/null
+    fi
+    if [[ -e "$install_dir/$path" || -L "$install_dir/$path" ]]; then
+      # The new copy got these two before it took its place.
+      [[ "$path" == docker/.env || "$path" == docker/kvs-archive ]] || left+=("$path")
+    elif mkdir -p -- "$(dirname -- "$install_dir/$path")" && mv -T -- "$previous/$path" "$install_dir/$path"; then
+      kept=$((kept + 1))
+    else
+      left+=("$path")
+    fi
+  done < <("${list[@]}" --directory 2>/dev/null && printf '\0')
+  if ((kept > 0)); then
+    echo "${cyan}Kept in the new copy the files the setup and you had added to the previous one${normal}"
+  fi
+  if [[ $complete == yes ]] && ((${#left[@]} == 0)); then
+    rm -rf --one-file-system -- "$previous" && return 0
+  fi
+  if path=$(mktemp -d "$install_dir.previous.XXXXXX") && mv -T -- "$previous" "$path"; then
+    previous=$path
+  fi
+  echo "${yellow}The previous copy stays in $previous: take what you need from it, then remove it.${normal}" >&2
+  if ((${#left[@]} > 0)); then
+    echo "${yellow}These files were not moved into the new copy:${normal}" >&2
+    printf '  %s\n' "${left[@]:0:20}" >&2
+    ((${#left[@]} <= 20)) || echo "  and $((${#left[@]} - 20)) more" >&2
+  fi
+  return 0
 }
 
 # recover_user_data <install dir> <backup dir>: puts back the .env and the
@@ -3609,7 +3663,7 @@ swap_kvs_install() {
   if [[ -n "$holding" ]] && bring_back_kvsctl_data "$holding" "$install_dir"; then
     echo "${cyan}Kept the files of kvsctl in the new copy${normal}"
   fi
-  remove_previous_copy "$install_dir"
+  retire_previous_copy "$install_dir"
   return 0
 }
 
@@ -3676,8 +3730,8 @@ update_kvs_install() {
 # has it instead of cloning it again: the files git does not track stay
 # (the .env, the archive, the import markers and nginx rules kept for the
 # next pass, a staged dump, the DH parameters, a Compose override, the
-# logs), where a new clone keeps only the .env and the archive. Local edits
-# of tracked files go, as with a new clone; they are named first.
+# logs) without a move. Local edits of tracked files go, as with a new
+# clone; they are named first.
 reset_kvs_install() {
   local branch="${KVS_INSTALL_BRANCH:-main}"
   local -a edited

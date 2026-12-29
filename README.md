@@ -560,7 +560,12 @@ them back before anything else; one the installation holds again by then,
 a newer `backups/` for instance, stays there, named.
 The installed copy itself waits in `<install dir>.kvs-install.previous`
 while the new one takes its place: the next run puts it back with its
-`.env` and its KVS archive, or removes it when the new copy is in place.
+`.env` and its KVS archive, or retires it when the new copy is in place.
+The new copy also receives the files the repository does not track: the
+additional sites of `docker/multi-site/sites`, a
+`docker-compose.override.yml`, the import markers, the logs. A file the
+installer cannot tell from one of an older release keeps the old copy in
+`<install dir>.previous.XXXXXX`, named at the end of the update.
 Until `kvsctl/` is back, `docker/setup.sh` and `docker/reconfigure.sh`
 refuse to start on an installation that has no `kvsctl/` of its own, or
 an empty one, since the lock they would make there would keep it out;

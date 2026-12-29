@@ -1275,6 +1275,91 @@ test_rewritten_branch_keeps_the_files_the_setup_wrote() {
   (rewritten_branch_case "$temp_dir/branch" import-without-archive import-without-archive) || return 1
 }
 
+# Neither a pull nor a checkout works in a copy whose git was killed (its
+# index.lock stays), that belongs to another user, or that is no checkout at
+# all (a release archive): it is cloned again. The new copy keeps what the
+# setup, site-manager.sh and the operator added to the old one: without the
+# .env of an additional site, its database has no known password left. A file
+# the installer cannot tell from one of an older release (untracked, not
+# ignored, no index to ask) stays in the old copy, which is then kept and
+# named. A run killed while they move is finished by the next one.
+test_reclone_keeps_the_files_added_to_the_copy() {
+  local temp_dir upstream case_name install_dir path status
+  local -a added=(docker/multi-site/sites/two.example.com/.env docker/multi-site/caddy/sites/two.example.com.caddy
+    docker/docker-compose.override.yml docker/import/example.com.source logs/import-rows.txt)
+  temp_dir=$(mktemp -d)
+  trap 'rm -rf "$temp_dir"' RETURN
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+  export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+
+  upstream="$temp_dir/upstream"
+  make_upstream "$upstream" main || return 1
+  mkdir -p "$upstream/docker/multi-site/caddy/sites"
+  touch "$upstream/docker/multi-site/caddy/sites/example.com.caddy.template" "$upstream/docker/dropped.sh"
+  command git -C "$upstream" add -A && command git -C "$upstream" commit -q -m second || return 1
+  for case_name in locked killed archive; do
+    command git clone -q "$upstream" "$temp_dir/$case_name/install" || return 1
+  done
+  command git -C "$upstream" rm -q docker/dropped.sh && command git -C "$upstream" commit -q -m third || return 1
+  git() {
+    if [[ ${1:-} == clone ]]; then
+      command git clone -q "$upstream" "${*: -1}"
+    else
+      command git "$@"
+    fi
+  }
+
+  for case_name in locked killed archive; do
+    install_dir="$temp_dir/$case_name/install"
+    export KVS_INSTALL_DIR="$install_dir" KVS_BACKUP_DIR="$temp_dir/$case_name/backup"
+    mkdir -p "$install_dir/docker/kvs-archive"
+    printf 'MARIADB_PASSWORD=secret\n' >"$install_dir/docker/.env"
+    python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w"); z.writestr("index.php", "archive\n"); z.close()' \
+      "$install_dir/docker/kvs-archive/KVS_7.0.2_[example.com].zip"
+    for path in "${added[@]}" docker/my-notes; do
+      mkdir -p "$install_dir/${path%/*}"
+      printf 'added %s\n' "$path" >"$install_dir/$path"
+    done
+    if [[ $case_name == archive ]]; then rm -rf "$install_dir/.git"; else touch "$install_dir/.git/index.lock"; fi
+
+    if [[ $case_name == killed ]]; then
+      {
+        (
+          mv() {
+            command mv "$@" || return
+            [[ ${*: -1} != "$install_dir/docker/import" ]] || kill -KILL "$BASHPID"
+          }
+          dockerInstall
+        ) >"$temp_dir/out" 2>&1
+      } 2>/dev/null
+      status=$?
+      [[ $status -eq 137 ]] || fail "the installer was not killed as the files moved (status $status): $(cat "$temp_dir/out")" || return 1
+    fi
+    (dockerInstall) >"$temp_dir/out" 2>&1
+    status=$?
+    [[ $status -eq 0 ]] && grep -q setup-ran "$temp_dir/out" ||
+      fail "the re-clone failed ($case_name, status $status): $(cat "$temp_dir/out")" || return 1
+    [[ "$(command git -C "$install_dir" rev-parse HEAD)" == "$(command git -C "$upstream" rev-parse HEAD)" ]] ||
+      fail "the copy was not cloned again ($case_name): $(cat "$temp_dir/out")" || return 1
+    grep -qx 'MARIADB_PASSWORD=secret' "$install_dir/docker/.env" || fail "the re-clone lost the .env ($case_name)" || return 1
+    for path in "${added[@]}"; do
+      grep -qx "added $path" "$install_dir/$path" 2>/dev/null || fail "the re-clone lost $path ($case_name)" || return 1
+    done
+    [[ ! -e "$install_dir/docker/dropped.sh" ]] || fail "a file the repository dropped came back ($case_name)" || return 1
+    if [[ $case_name == archive ]]; then
+      grep -qx 'added docker/my-notes' "$install_dir".previous.??????/docker/my-notes &&
+        grep -Fq "The previous copy stays in $install_dir.previous." "$temp_dir/out" && grep -Fxq '  docker/my-notes' "$temp_dir/out" ||
+        fail "the file that did not move is lost or not named: $(cat "$temp_dir/out")" || return 1
+      rm -rf "$install_dir".previous.??????
+    else
+      grep -qx 'added docker/my-notes' "$install_dir/docker/my-notes" || fail "the re-clone lost an untracked file ($case_name)" || return 1
+    fi
+    [[ -z "$(find "$temp_dir/$case_name" -mindepth 1 -maxdepth 1 -name 'install.*' ! -name 'install.kvs-install.lock')" ]] ||
+      fail "something was left beside the installation ($case_name): $(ls -A "$temp_dir/$case_name")" || return 1
+  done
+}
+
 # An installation kvsctl adopted or upgraded runs the files and the images
 # of a release. The installer must refuse it before anything changes: no
 # git command, no Docker install, no backup, the files, the state and the
@@ -1507,6 +1592,7 @@ run_test "concurrent installers leave the active clone alone" test_concurrent_in
 run_test "unreachable remote keeps the installed copy" test_unreachable_remote_keeps_the_installed_copy || failures=$((failures + 1))
 run_test "successful re-clone replaces the copy and restores user data" test_successful_reclone_replaces_the_copy_and_restores_user_data || failures=$((failures + 1))
 run_test "rewritten branch keeps the files the setup wrote" test_rewritten_branch_keeps_the_files_the_setup_wrote || failures=$((failures + 1))
+run_test "a new clone keeps the files added to the copy" test_reclone_keeps_the_files_added_to_the_copy || failures=$((failures + 1))
 run_test "a broken staged archive is refused" test_a_broken_staged_archive_is_refused || failures=$((failures + 1))
 run_test "an installation kvsctl manages is refused" test_kvsctl_managed_install_is_refused || failures=$((failures + 1))
 run_test "a kvsctl run in progress or cut short is refused" test_a_kvsctl_run_is_refused || failures=$((failures + 1))
