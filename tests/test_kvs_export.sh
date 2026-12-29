@@ -3626,6 +3626,27 @@ test_dump_only_writes_a_dump_next_to_the_archive() {
     pass "--dump-only writes a dump next to the archive"
 }
 
+# dump and the reports write on stdout: an --output they dropped in silence
+# left no file behind a status 0.
+test_an_output_file_is_refused_by_the_commands_that_print() {
+    local site="$TMP_ROOT/printed-site"
+    local out="$TMP_ROOT/printed.out"
+    local err="$TMP_ROOT/printed.err"
+    local file="$TMP_ROOT/printed.sql.gz"
+    local command
+
+    make_site "$site"
+    for command in dump detect links; do
+        run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" "$command" "$site" -o "$file" &&
+            fail "$command --output FILE succeeded without writing the file"
+        [ ! -s "$out" ] || fail "$command must print nothing before refusing --output"
+        grep -F -- '--output' "$err" > /dev/null || fail "$command must name the refused option: $(cat "$err")"
+    done
+    run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" -o - || fail "dump -o - names stdout: $(cat "$err")"
+    dump_contains "$out" '-- Dump completed' || fail "dump -o - must print the dump"
+    pass "an output file is refused by the commands that print"
+}
+
 test_the_dump_is_staged_next_to_the_archive_and_outside_the_site() {
     local site="$TMP_ROOT/staging-site"
     local work="$TMP_ROOT/staging-work"
@@ -4739,6 +4760,7 @@ test_a_symlink_to_nothing_stops_the_archive
 test_the_archive_follows_links_out_only_when_told
 test_a_fatal_tar_error_fails_the_archive
 test_dump_only_writes_a_dump_next_to_the_archive
+test_an_output_file_is_refused_by_the_commands_that_print
 test_the_dump_is_staged_next_to_the_archive_and_outside_the_site
 test_the_archive_never_takes_in_its_own_staging_directory
 test_failed_exports_preserve_the_previous_output

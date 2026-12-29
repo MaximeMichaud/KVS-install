@@ -385,6 +385,8 @@ Procedure:
    sudo bash kvs-export.sh --dump-only      # the compressed dump alone
    ```
 
+   The `dump` command always writes on stdout and refuses an output file.
+
 3. Run the installer on the new server. Interactive runs ask whether to import and from where, show what was found and ask for confirmation. Headless runs set one source:
 
    ```bash

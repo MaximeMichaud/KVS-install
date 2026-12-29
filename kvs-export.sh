@@ -4795,6 +4795,12 @@ kvs_parse_arguments() {
         kvs_error "--json is only supported with detect"
         return 1
     fi
+    # Only an archive run writes a file: the other commands would leave the
+    # named one missing, or an older one in place, and still succeed.
+    if [ "$OPT_COMMAND" != archive ] && [ -n "$OPT_OUTPUT" ] && [ "$OPT_OUTPUT" != - ]; then
+        kvs_error "$OPT_COMMAND writes on stdout and takes no --output file; use --dump-only --output PATH for a dump, or redirect stdout"
+        return 1
+    fi
     return 0
 }
 
