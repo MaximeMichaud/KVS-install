@@ -209,9 +209,25 @@ test_an_exclusion_inside_an_included_path_holds() {
     pass 'an exclusion inside an included path holds'
 }
 
+# The reverse: a path included below one that stays behind was reported
+# "copied" while the whole directory was left out.
+test_an_inclusion_below_an_excluded_path_is_not_called_copied() {
+    local site="$TEST_DIR/below"
+
+    make_site "$site"
+    run_export detect --no-size --exclude contents --include contents/videos "$site" || fail "detect must succeed: $(cat "$ERR")"
+    grep -q '^exclude_1=/contents$' "$OUT" || fail "contents must stay behind: $(cat "$OUT")"
+    [ "$(entry contents/videos)" = 'kvs|excluded' ] || fail "what stays behind must not be called copied: $(entry contents/videos)"
+    grep -q '^WARNING: --include contents/videos: contents stays behind' "$ERR" || fail "the unused inclusion must be named: $(cat "$ERR")"
+    run_export detect --no-size --exclude contents --exclude contents/videos "$site" || fail "detect must succeed: $(cat "$ERR")"
+    grep -q WARNING "$ERR" && fail "exclusions alone are no reason to warn: $(cat "$ERR")"
+    pass 'an inclusion below an excluded path is not called copied'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
 test_a_computed_database_setting_never_reaches_another_database
 test_double_quoted_values_keep_what_php_keeps
 test_an_exclusion_inside_an_included_path_holds
+test_an_inclusion_below_an_excluded_path_is_not_called_copied

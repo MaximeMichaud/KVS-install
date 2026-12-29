@@ -2094,8 +2094,24 @@ kvs_collect_entries() {
         ENTRY_KIND+=("named")
         ENTRY_STATE+=("excluded")
     done
+    # A path stays behind with the directory above it, included or not.
+    for i in ${ENTRY_PATHS[@]+"${!ENTRY_PATHS[@]}"}; do
+        [ "${ENTRY_STATE[$i]}" = excluded ] || continue
+        for rel in ${OPT_INCLUDES[@]+"${OPT_INCLUDES[@]}"}; do
+            case $rel in
+                "${ENTRY_PATHS[$i]}"/*) ;;
+                *) continue ;;
+            esac
+            if [ "${ENTRY_KIND[$i]}" = transient ]; then
+                kvs_warn "--include $rel: the content of ${ENTRY_PATHS[$i]} never travels, KVS rebuilds it"
+            else
+                kvs_warn "--include $rel: ${ENTRY_PATHS[$i]} stays behind, and this path with it; use --include ${ENTRY_PATHS[$i]}, with --exclude for what must not travel"
+            fi
+        done
+    done
     i=0
     while [ "$i" -lt "${#ENTRY_PATHS[@]}" ]; do
+        if [ "${ENTRY_STATE[$i]}" = copied ] && kvs_entry_has_excluded_parent "$i"; then ENTRY_STATE[i]=excluded; fi
         if [ "${ENTRY_KIND[$i]}" = ancestor-link ]; then
             if kvs_entry_has_excluded_parent "$i"; then ENTRY_STATE[i]=excluded; fi
             if [ "${ENTRY_STATE[$i]}" = excluded ] && [ "$OPT_DUMP_ONLY" != yes ]; then
