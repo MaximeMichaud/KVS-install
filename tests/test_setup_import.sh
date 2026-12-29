@@ -341,6 +341,28 @@ test_a_dump_that_creates_tables_if_missing_is_accepted() {
     pass "a dump that creates tables only when missing is accepted"
 }
 
+# mariadb-dump and phpMyAdmin put each row of an INSERT on its own line, and
+# HeidiSQL indents it; --replace writes REPLACE.
+test_definer_text_in_row_data_is_kept_on_every_line() {
+    local dump="$TMP_ROOT/definer-rows.sql" text='DEFINER=`keep`@`me`' name
+
+    make_dump "$dump" yes
+    {
+        printf "INSERT INTO \`ktvs_options\` VALUES\n('ROW_1','%s'),\n('ROW_2','%s');\n" "$text" "$text"
+        printf "INSERT INTO \`ktvs_options\` (\`variable\`, \`value\`) VALUES\n\t('ROW_3', '%s');\n" "$text"
+        printf "REPLACE INTO \`ktvs_options\` VALUES ('ROW_4','%s');\n" "$text"
+        echo 'CREATE DEFINER=`kvs`@`localhost` FUNCTION `kvs_one`() RETURNS int RETURN 1;'
+    } >> "$dump"
+    import_prepare_dump "$dump" ktvs_ 7.0.2 /home/old/www /var/www/kvs "$TMP_ROOT/definer-rows.out" token >/dev/null ||
+        fail "a dump with one row per line must be prepared"
+    for name in ROW_1 ROW_2 ROW_3 ROW_4; do
+        grep -Fq "'$text'" <<< "$(grep -F "'$name'" "$TMP_ROOT/definer-rows.out")" ||
+            fail "row data must never be rewritten: $(grep -F "'$name'" "$TMP_ROOT/definer-rows.out")"
+    done
+    grep -Fxq 'CREATE  FUNCTION `kvs_one`() RETURNS int RETURN 1;' "$TMP_ROOT/definer-rows.out" || fail "the DEFINER of a routine must still go"
+    pass "DEFINER text in row data is kept on every line of an INSERT"
+}
+
 test_sql_escaping_survives_quotes_and_like_wildcards() {
     local sql
     sql=$(import_path_rewrite_sql ktvs_ "/srv/it's_100%/www" /var/www/kvs)
@@ -1416,6 +1438,7 @@ test_a_dump_of_several_databases_is_refused
 test_an_old_rsync_on_the_old_server_runs_one_stream
 test_prepared_dump_loads_into_the_container_database
 test_a_dump_that_creates_tables_if_missing_is_accepted
+test_definer_text_in_row_data_is_kept_on_every_line
 test_sql_escaping_survives_quotes_and_like_wildcards
 test_a_trailing_slash_in_project_path_still_moves_the_server_paths
 test_site_placement_copies_once_and_refuses_a_used_directory

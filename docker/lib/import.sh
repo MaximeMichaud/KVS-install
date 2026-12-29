@@ -427,7 +427,7 @@ import_prepare_dump() {
             # Stop on read/filter failures before appending a completion marker.
             import_dump_cat "$dump" | perl "$IMPORT_SQL_LIB_DIR/prepare-dump.pl" | sed -E -e '/^(CREATE DATABASE|ALTER DATABASE|USE )/d' \
                 -e '/^SET @@(GLOBAL|SESSION)\.GTID_PURGED/{' -e ':gtid' -e '/;[[:space:]]*$/!{' -e 'N' -e 'b gtid' -e '}' -e 'd' -e '}' \
-                -e '/^SET @@(GLOBAL|SESSION)\.SQL_LOG_BIN/d' -e '/^INSERT /!s/DEFINER=`[^`]*`@`[^`]*`//g' |
+                -e '/^SET @@(GLOBAL|SESSION)\.SQL_LOG_BIN/d' -e '/^(INSERT |REPLACE |[[:space:]]*\()/!s/DEFINER=`[^`]*`@`[^`]*`//g' |
                 import_innodb_row_format - || exit 1
             echo
             echo "-- kvs-install import"
