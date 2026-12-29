@@ -67,9 +67,27 @@ function dropUnfinished(string $dir, string $kind): void
     }
 }
 
+// A backup still written during an earlier run left its first part in the
+// volume. The original holds all of it and more, so the copy can be made again.
+function isFirstPart(string $target, string $source): bool
+{
+    $size = filesize($target);
+    if (!is_file($target) || $size >= filesize($source)) {
+        return false;
+    }
+    $input = fopen($source, 'rb');
+    $hash = hash_init('sha256');
+    hash_update_stream($hash, $input, $size);
+    fclose($input);
+    return hash_final($hash) === hash_file('sha256', $target);
+}
+
 function verifiedCopy(string $source, string $target): void
 {
     requireState(!is_link($target), 'Unexpected link in the backup volume.');
+    if (file_exists($target) && isFirstPart($target, $source)) {
+        unlink($target);
+    }
     if (!file_exists($target)) {
         $tmp = dirname($target) . '/.copy-' . bin2hex(random_bytes(12));
         $out = fopen($tmp, 'xb');

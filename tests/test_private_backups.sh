@@ -150,6 +150,32 @@ migrate
 [ "$(folder)" = "$new" ]
 [ ! -f "$store/.pending" ]
 cmp "$new/week 1.tar.gz" "$sandbox/original"
+# A new site and an empty volume for each of the cases below.
+fresh() {
+    rm -rf "$site" "$store"
+    mkdir -p "$old" "${cfg%/*}" "$store"
+}
+
+# setup.sh leaves PHP running. A backup still written during the copy left its
+# first part in the volume, and every retry then met two different archives.
+fresh
+mkdir "$store/$id"
+printf '%s' "$id" > "$store/.pending"
+printf 'first part' > "$store/$id/week.tar.gz"
+printf 'first part, second part' > "$old/week.tar.gz"
+migrate || { echo 'The first part of an archive must not block the move.' >&2; exit 1; }
+grep -Fxq 'first part, second part' "$store/$id/week.tar.gz"
+[ ! -e "$old/week.tar.gz" ]
+# Only a file the original fully contains is replaced.
+fresh
+mkdir "$store/$id"
+printf '%s' "$id" > "$store/.pending"
+printf 'first part, second part' > "$store/$id/week 1.tar.gz"
+printf 'first part' > "$old/week 1.tar.gz"
+cp "$old/week 1.tar.gz" "$sandbox/original"
+refuse 'shorter original'
+grep -Fxq 'first part, second part' "$store/$id/week 1.tar.gz"
+
 for compose in docker-compose.yml multi-site/docker-compose.site.yml.template; do
     docker compose --env-file "$root/docker/.env.example" -f "$root/docker/$compose" \
         --profile setup config --format json | jq -e '
