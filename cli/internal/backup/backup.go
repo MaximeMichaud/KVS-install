@@ -37,11 +37,13 @@ import (
 
 // dumpCommand takes a transaction snapshot or locks the site's tables.
 // Only a dump of versioned tables needs the history option.
+// --skip-compact and --comments keep the last line that dumpInto looks for,
+// which compact and skip-comments in a my.cnf each leave out.
 func dumpCommand(mode string, history bool) string {
 	if history {
 		mode += " --dump-history"
 	}
-	return `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb-dump ` + mode + ` --quick --max-allowed-packet=1G --routines --triggers --events --default-character-set=utf8mb4 "$MARIADB_DATABASE" &` + dumpGuard
+	return `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb-dump ` + mode + ` --skip-compact --comments --quick --max-allowed-packet=1G --routines --triggers --events --default-character-set=utf8mb4 "$MARIADB_DATABASE" &` + dumpGuard
 }
 
 // Match option declarations in --help, excluding mentions in descriptions.
@@ -662,8 +664,17 @@ func dumpInto(ctx context.Context, f *os.File, in archiveInput, script string) (
 	if err != nil {
 		return 0, 0, err
 	}
+	// docker exec succeeds even when the engine gave up on the end of the
+	// output, so only the last line of the dump tells that it is whole.
+	if n := counter.n.Load(); n > 0 && !bytes.HasPrefix(counter.lastLine(), []byte(dumpCompleted)) {
+		return 0, 0, fmt.Errorf("the dump of %s is incomplete: its last line, %q, never came; take the backup again", in.container, dumpCompleted)
+	}
 	return counter.n.Load(), guard.written(), nil
 }
+
+// dumpCompleted starts the line mariadb-dump writes once it has read
+// everything. A date may follow it.
+const dumpCompleted = "-- Dump completed"
 
 // spaceGuard writes the compressed dump into the archive, checks the free
 // space of the filesystem every spaceCheckEvery bytes, and reports how far
@@ -1450,16 +1461,31 @@ func syncDir(dir string) error {
 }
 
 // countWriter counts what goes through it, which is how the raw size of
-// a dump is known without ever holding the dump.
+// a dump is known without ever holding the dump. It keeps the end alone.
 type countWriter struct {
-	w io.Writer
-	n atomic.Int64
+	w   io.Writer
+	n   atomic.Int64
+	end []byte
 }
+
+// endSize is more than the last line of a dump takes.
+const endSize = 256
 
 func (c *countWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n.Add(int64(n))
+	c.end = append(c.end, p[max(0, n-endSize):n]...)
+	if extra := len(c.end) - endSize; extra > 0 {
+		c.end = append(c.end[:0], c.end[extra:]...)
+	}
 	return n, err
+}
+
+// lastLine is the last line that went through and is not empty, or its end
+// when it is longer than endSize.
+func (c *countWriter) lastLine() []byte {
+	end := bytes.TrimRight(c.end, "\r\n")
+	return end[bytes.LastIndexByte(end, '\n')+1:]
 }
 
 // domainOf uses the same .env parsing as the live instance, so restore

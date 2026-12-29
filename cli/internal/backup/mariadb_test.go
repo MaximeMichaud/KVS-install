@@ -597,6 +597,24 @@ INSERT INTO ktvs_m_rating_history SELECT seq, REPEAT('r', 100) FROM seq_1_to_160
 	}
 }
 
+// The last line of a dump is what tells that it is whole: an option file
+// of the container that leaves it out must not make every backup fail.
+func TestRealDumpEndsWhateverTheOptionFile(t *testing.T) {
+	name := mariadbServer(t)
+	emptySite(t)
+	inSite(t, "CREATE TABLE ktvs_videos (video_id INT PRIMARY KEY);\nCREATE PROCEDURE ktvs_count() SELECT COUNT(*) FROM ktvs_videos;\n")
+	const file = "/etc/mysql/conf.d/zz-kvsctltest.cnf"
+	t.Cleanup(func() { _ = exec.Command("docker", "exec", name, "rm", "-f", file).Run() })
+	for _, options := range []string{"", "skip-comments", "compact", "skip-dump-date"} {
+		if out, err := exec.Command("docker", "exec", name, "sh", "-c", `printf '[mysqldump]\n%s\n' "$1" > "$2"`, "sh", options, file).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		if _, err := Create(context.Background(), t.TempDir(), "26.10.0", name, siteEnv(t), "", nil); err != nil {
+			t.Errorf("with %q: %v", options, err)
+		}
+	}
+}
+
 // MariaDB cannot logically export transaction-precise historical rows.
 // Refuse the backup instead of publishing an archive with only current rows.
 func TestRealBackupRefusesTransactionPreciseHistory(t *testing.T) {

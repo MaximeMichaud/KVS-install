@@ -41,8 +41,12 @@ type server struct {
 	// engines is the answer to enginesScript; empty means "0<TAB>": every
 	// table takes part in transactions.
 	engines string
-	// dump writes the dump of a backup; script is the dump command.
+	// dump writes the dump of a backup, all but its last line; script is the
+	// dump command.
 	dump func(ctx context.Context, script string, stdout io.Writer) error
+	// cut is a dump whose end never reaches kvsctl, although docker exec
+	// succeeds.
+	cut bool
 	// replay takes the input of a replay.
 	replay func(ctx context.Context, stdin io.Reader) error
 	// probe answers the question about the connection of a replay, which
@@ -71,7 +75,11 @@ func stubServer(t *testing.T, s *server) {
 				_, err := io.WriteString(stdout, answer)
 				return err
 			case (script == dumpCommand("--single-transaction", false) || script == dumpCommand("--lock-tables", false)) && len(args) == 3 && s.dump != nil:
-				return s.dump(ctx, script, stdout)
+				if err := s.dump(ctx, script, stdout); err != nil || s.cut {
+					return err
+				}
+				_, err := io.WriteString(stdout, dumpEnd)
+				return err
 			case script == restoreScript && len(args) == 3 && s.replay != nil:
 				return s.replay(ctx, stdin)
 			case script == probeScript && len(args) == 5 && args[3] == "sh" && s.probe != nil:
@@ -93,7 +101,11 @@ func stubServer(t *testing.T, s *server) {
 	})
 }
 
-// dumpOf is a server whose dump is sql, and nothing else.
+// dumpEnd is how a dump ends: the line mariadb-dump writes once it has read
+// everything, behind an empty one.
+const dumpEnd = "\n-- Dump completed on 2026-12-28 12:00:00\n"
+
+// dumpOf is a server whose dump is sql, then its last line.
 func dumpOf(sql string) *server {
 	return &server{dump: func(ctx context.Context, script string, stdout io.Writer) error {
 		_, err := io.WriteString(stdout, sql)
@@ -299,8 +311,8 @@ func TestCreateStreamsTheDumpIntoTheArchive(t *testing.T) {
 	if meta.Format != Format || meta.Version != "0.2.0" || meta.Domain != "example.test" || meta.Tool != "unknown" {
 		t.Fatalf("metadata is %+v", meta)
 	}
-	if meta.DumpBytes != dumpSize {
-		t.Fatalf("dump is %d bytes, wanted %d", meta.DumpBytes, dumpSize)
+	if whole := int64(dumpSize + len(dumpEnd)); meta.DumpBytes != whole {
+		t.Fatalf("dump is %d bytes, wanted %d", meta.DumpBytes, whole)
 	}
 	if meta.Date.IsZero() || time.Since(meta.Date) > time.Hour {
 		t.Fatalf("date is %s", meta.Date)
@@ -313,8 +325,8 @@ func TestCreateStreamsTheDumpIntoTheArchive(t *testing.T) {
 	if size != meta.CompressedBytes {
 		t.Fatalf("%s is %d bytes, metadata says %d", dumpName, size, meta.CompressedBytes)
 	}
-	if raw != dumpSize {
-		t.Fatalf("%s decompresses to %d bytes, wanted %d", dumpName, raw, dumpSize)
+	if raw != meta.DumpBytes {
+		t.Fatalf("%s decompresses to %d bytes, wanted %d", dumpName, raw, meta.DumpBytes)
 	}
 	// Any tar reader reads the archive, not only this package.
 	f, err := os.Open(result.Path)
@@ -357,13 +369,46 @@ func memberSize(t *testing.T, path, name string) (int64, int64) {
 func TestCreateRefusesAnEmptyDump(t *testing.T) {
 	plentyOfSpace(t)
 	dir := t.TempDir()
-	stubServer(t, dumpOf(""))
+	stubServer(t, &server{cut: true, dump: func(context.Context, string, io.Writer) error { return nil }})
 	if _, err := Create(context.Background(), dir, "0.2.0", "kvs-mariadb", writeEnv(t, dir), "", nil); err == nil {
 		t.Fatal("an empty dump was accepted")
 	}
 	leftovers, _ := filepath.Glob(filepath.Join(dir, "*.part"))
 	if len(leftovers) != 0 {
 		t.Fatalf("left behind: %v", leftovers)
+	}
+}
+
+// The engine gives up on the output of a command that ended while its
+// reader is held up for some seconds, and docker exec succeeds all the
+// same: a dump without its last line is refused, whatever is missing
+// from it, and leaves the older archives alone.
+func TestCreateRefusesADumpWithoutItsEnd(t *testing.T) {
+	for name, sql := range map[string]string{
+		"cut between two tables":       "CREATE TABLE a (id INT);\nINSERT INTO a VALUES (1);\n",
+		"cut inside a row":             "CREATE TABLE a (id INT);\nINSERT INTO a VALUES (1),(",
+		"cut inside its last line":     "CREATE TABLE a (id INT);\n-- Dump comp",
+		"a row that quotes that line":  "INSERT INTO a VALUES ('\n-- Dump completed on 2026-12-28 12:00:00\n');\nINSERT INTO b",
+		"a row that holds its wording": "INSERT INTO a VALUES ('-- Dump completed');\n",
+	} {
+		dir := t.TempDir()
+		older := createSQL(t, dir, "SELECT 1;\n")
+		stubServer(t, &server{cut: true, dump: func(_ context.Context, _ string, stdout io.Writer) error {
+			// The dump comes in pieces as small as a pipe may give it.
+			for i := range len(sql) {
+				if _, err := io.WriteString(stdout, sql[i:i+1]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}})
+		result, err := Create(context.Background(), dir, "0.2.0", "kvs-mariadb", writeEnv(t, dir), "", nil)
+		if err == nil || !strings.Contains(err.Error(), "the dump of kvs-mariadb is incomplete") {
+			t.Errorf("%s: Create = %+v, %v; want the dump refused", name, result, err)
+		}
+		if left, _ := filepath.Glob(filepath.Join(dir, "backup-*")); !slices.Equal(left, []string{older}) {
+			t.Errorf("%s: the directory holds %v, want only %s", name, left, older)
+		}
 	}
 }
 
@@ -617,8 +662,8 @@ func TestRestoreDatabaseReportsProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replayed.String() != sql {
-		t.Fatalf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql))
+	if replayed.String() != sql+dumpEnd {
+		t.Fatalf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql+dumpEnd))
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -626,8 +671,8 @@ func TestRestoreDatabaseReportsProgress(t *testing.T) {
 		t.Fatal("no progress was reported")
 	}
 	last := reports[len(reports)-1]
-	if last[0] != int64(len(sql)) || last[1] != int64(len(sql)) {
-		t.Errorf("the last report is %v, want the whole dump of %d bytes", last, len(sql))
+	if last[0] != int64(len(sql+dumpEnd)) || last[1] != int64(len(sql+dumpEnd)) {
+		t.Errorf("the last report is %v, want the whole dump of %d bytes", last, len(sql+dumpEnd))
 	}
 	for i := 1; i < len(reports); i++ {
 		if reports[i][0] < reports[i-1][0] {
@@ -636,7 +681,7 @@ func TestRestoreDatabaseReportsProgress(t *testing.T) {
 	}
 	// Without a callback the replay is the same.
 	replayed.Reset()
-	if err := RestoreDatabase(context.Background(), result.Path, "kvs-mariadb", nil); err != nil || replayed.String() != sql {
+	if err := RestoreDatabase(context.Background(), result.Path, "kvs-mariadb", nil); err != nil || replayed.String() != sql+dumpEnd {
 		t.Errorf("without progress: %v, %d bytes", err, replayed.Len())
 	}
 }
@@ -833,8 +878,8 @@ func TestRestoreDatabaseCountsAWaitFromItsStart(t *testing.T) {
 	if err := RestoreDatabase(guarded(t), path, "kvs-mariadb", nil); err != nil {
 		t.Fatal(err)
 	}
-	if replayed.String() != sql {
-		t.Errorf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql))
+	if replayed.String() != sql+dumpEnd {
+		t.Errorf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql+dumpEnd))
 	}
 }
 
@@ -966,8 +1011,8 @@ func TestRestoreDatabaseWaitsWhileTheServerRunsAStatement(t *testing.T) {
 	if err := RestoreDatabase(context.Background(), path, "kvs-mariadb", nil); err != nil {
 		t.Fatal(err)
 	}
-	if replayed.String() != sql {
-		t.Errorf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql))
+	if replayed.String() != sql+dumpEnd {
+		t.Errorf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql+dumpEnd))
 	}
 	if asked.Load() == 0 {
 		t.Error("the server was never asked whether the replay runs")
@@ -1049,8 +1094,8 @@ func TestRestoreDatabaseAsksTheServerAgain(t *testing.T) {
 	if err := RestoreDatabase(guarded(t), path, "kvs-mariadb", nil); err != nil {
 		t.Fatal(err)
 	}
-	if replayed.String() != sql {
-		t.Errorf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql))
+	if replayed.String() != sql+dumpEnd {
+		t.Errorf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql+dumpEnd))
 	}
 	if n := asked.Load(); n < 3 {
 		t.Errorf("the server was asked %d times, want 3 at least", n)
@@ -1091,8 +1136,8 @@ func TestRestoreDatabaseCountsAStatementThatJustEnded(t *testing.T) {
 	if err := RestoreDatabase(guarded(t), path, "kvs-mariadb", nil); err != nil {
 		t.Fatal(err)
 	}
-	if replayed.String() != sql {
-		t.Errorf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql))
+	if replayed.String() != sql+dumpEnd {
+		t.Errorf("replayed %d bytes, want the %d of the dump", replayed.Len(), len(sql+dumpEnd))
 	}
 	if asked.Load() == 0 {
 		t.Error("the server was never asked whether the replay runs")
@@ -1245,7 +1290,7 @@ func TestRestoreDumpSQLMode(t *testing.T) {
 					return err
 				}
 				got, err := io.ReadAll(stdin)
-				if string(got) != want {
+				if string(got) != want+dumpEnd {
 					t.Error("restore changed the wrong SQL bytes")
 				}
 				return err
@@ -1599,7 +1644,7 @@ func TestListLatestAndPrune(t *testing.T) {
 	if len(list) != 4 {
 		t.Fatalf("listed %d backups: %+v", len(list), list)
 	}
-	if list[0].Path != real || list[0].Domain != "example.test" || list[0].DumpBytes != int64(len("SELECT 1;\n")) || list[0].CompressedBytes == 0 {
+	if list[0].Path != real || list[0].Domain != "example.test" || list[0].DumpBytes != int64(len("SELECT 1;\n"+dumpEnd)) || list[0].CompressedBytes == 0 {
 		t.Fatalf("newest is %+v", list[0])
 	}
 	if list[1].Name != "backup-unknown-20260401-101010.tar" || list[1].Version != "unknown" || list[1].Domain != "" {
@@ -1748,7 +1793,7 @@ func TestCreateFailingOnceTheArchiveIsNamedKeepsIt(t *testing.T) {
 			if filepath.Dir(written.Path) != dir || !strings.HasPrefix(err.Error(), written.Path+c.says) {
 				t.Errorf("the error names %s and says %q", written.Path, err)
 			}
-			if meta, _, err := Describe(written.Path); err != nil || meta.DumpBytes != int64(len("SELECT 1;\n")) {
+			if meta, _, err := Describe(written.Path); err != nil || meta.DumpBytes != int64(len("SELECT 1;\n"+dumpEnd)) {
 				t.Errorf("the archive %s is not complete: %+v, %v", written.Path, meta, err)
 			}
 		})
@@ -1935,7 +1980,7 @@ func TestCreateKeepsTheFilesItIsGiven(t *testing.T) {
 	if !slices.Equal(members, want) {
 		t.Fatalf("members are %v, wanted %v", members, want)
 	}
-	if meta.DumpBytes != int64(len("SELECT 1;\n")) {
+	if meta.DumpBytes != int64(len("SELECT 1;\n"+dumpEnd)) {
 		t.Errorf("the dump is %d bytes", meta.DumpBytes)
 	}
 	a, err := openArchive(result.Path)

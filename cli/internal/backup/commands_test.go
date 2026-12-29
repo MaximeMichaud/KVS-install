@@ -27,8 +27,8 @@ import (
 const (
 	wantHelp    = "  -l, --lock-tables   Lock tables.\n"
 	wantEngines = `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb --batch --skip-column-names -e "SELECT COUNT(*), COALESCE(GROUP_CONCAT(DISTINCT t.engine ORDER BY t.engine SEPARATOR ', '), ''), (SELECT IF(COUNT(*) = 0, '', COALESCE(YEAR(FROM_UNIXTIME(4294967295)), 2038)) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'SYSTEM VERSIONED') FROM information_schema.tables t LEFT JOIN information_schema.engines e ON e.engine = t.engine WHERE t.table_schema = DATABASE() AND t.table_type IN ('BASE TABLE', 'SYSTEM VERSIONED') AND t.engine <> 'MEMORY' AND COALESCE(e.transactions, 'NO') <> 'YES'" "$MARIADB_DATABASE"`
-	wantDump    = `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb-dump --single-transaction --quick --max-allowed-packet=1G --routines --triggers --events --default-character-set=utf8mb4 "$MARIADB_DATABASE" &` + wantDumpGuard
-	wantLocked  = `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb-dump --lock-tables --quick --max-allowed-packet=1G --routines --triggers --events --default-character-set=utf8mb4 "$MARIADB_DATABASE" &` + wantDumpGuard
+	wantDump    = `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb-dump --single-transaction --skip-compact --comments --quick --max-allowed-packet=1G --routines --triggers --events --default-character-set=utf8mb4 "$MARIADB_DATABASE" &` + wantDumpGuard
+	wantLocked  = `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb-dump --lock-tables --skip-compact --comments --quick --max-allowed-packet=1G --routines --triggers --events --default-character-set=utf8mb4 "$MARIADB_DATABASE" &` + wantDumpGuard
 	wantReplay  = `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb "$MARIADB_DATABASE"`
 	wantProbe   = `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb --batch --skip-column-names -e "SELECT COMMAND, TIME_MS, STATE FROM information_schema.PROCESSLIST WHERE ID = IS_USED_LOCK('$1')"`
 	wantEnd     = `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb --batch --skip-column-names --delimiter=// -e "BEGIN NOT ATOMIC DECLARE id BIGINT UNSIGNED DEFAULT IS_USED_LOCK('$1'); DECLARE CONTINUE HANDLER FOR 1094 BEGIN END; IF id IS NOT NULL THEN EXECUTE IMMEDIATE CONCAT('KILL ', id); END IF; END"`
@@ -141,7 +141,7 @@ func TestTheCommandsOfABackup(t *testing.T) {
 	for _, c := range cases {
 		r := newRecorder(t)
 		r.answer(wantEngines, c.engines)
-		r.answer(c.dump, "CREATE TABLE t (id INT);\n")
+		r.answer(c.dump, "CREATE TABLE t (id INT);\n"+dumpEnd)
 		var reports []string
 		dir := t.TempDir()
 		if _, err := Create(context.Background(), dir, "0.2.0", "kvs-mariadb", writeEnv(t, dir), "", func(msg string) { reports = append(reports, msg) }); err != nil {
@@ -151,7 +151,7 @@ func TestTheCommandsOfABackup(t *testing.T) {
 			t.Errorf("engines %q: ran %v", c.engines, got)
 		}
 		// The compressed size is the compressor's business.
-		want := []string{"dumping the database", "dumped 25 B, "}
+		want := []string{"dumping the database", "dumped 67 B, "}
 		if c.said != "" {
 			want = append([]string{c.said}, want...)
 		}
@@ -220,7 +220,7 @@ func TestTheCommandsOfAReplay(t *testing.T) {
 	if m == nil {
 		t.Fatalf("the replay does not start with its lock:\n%s", input.String())
 	}
-	if want := fmt.Sprintf(wantPreamble, m[1]) + compactMode + sql; input.String() != want {
+	if want := fmt.Sprintf(wantPreamble, m[1]) + compactMode + sql + dumpEnd; input.String() != want {
 		t.Fatalf("the replay sent\n%s\nwant\n%s", input.String(), want)
 	}
 
@@ -323,7 +323,7 @@ func TestCreateStartsTheDumpAgainAfterADefinitionChange(t *testing.T) {
 	if attempts != 3 {
 		t.Errorf("%d dumps, want 3", attempts)
 	}
-	if got := dumpText(t, result.Path); got != last {
+	if got := dumpText(t, result.Path); got != last+dumpEnd {
 		t.Errorf("the archive holds %d bytes of dump, want the last dump alone: %q", len(got), got[:min(len(got), 60)])
 	}
 	if result.Size > 64<<10 {
@@ -333,7 +333,7 @@ func TestCreateStartsTheDumpAgainAfterADefinitionChange(t *testing.T) {
 		"dumping the database",
 		"table `ktvs_zz_work` changed its definition while the dump read the database (error 1412, a TRUNCATE, ALTER or OPTIMIZE of it): the dump starts again, attempt 2 of 3",
 		"table `ktvs_zz_work` changed its definition while the dump read the database (error 1412, a TRUNCATE, ALTER or OPTIMIZE of it): the dump starts again, attempt 3 of 3",
-		"dumped 43 B, ",
+		"dumped 85 B, ",
 	}
 	if !saidThese(reports, want) {
 		t.Errorf("said\n%s\nwant\n%s", strings.Join(reports, "\n"), strings.Join(want, "\n"))
@@ -446,7 +446,7 @@ func TestBackupHistoryByClient(t *testing.T) {
 			if tc.history {
 				dump = strings.Replace(dump, tc.mode, tc.mode+" --dump-history", 1)
 			}
-			r.answer(dump, "CREATE TABLE t (id INT);\n")
+			r.answer(dump, "CREATE TABLE t (id INT);\n"+dumpEnd)
 			dir := t.TempDir()
 			_, err := Create(context.Background(), dir, "1.0.0", "kvs-mariadb", writeEnv(t, dir), "", nil)
 			if tc.refuse {

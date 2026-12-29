@@ -966,7 +966,7 @@ func (f *fakeDocker) exec(args []string, stdin []byte) cliResponse {
 		return cliResponse{Stdout: "  -l, --lock-tables   Lock tables.\n"}
 	case strings.Contains(script, "mariadb-dump"):
 		f.dumpedWith = append(f.dumpedWith, f.runningServices())
-		return cliResponse{Stdout: "-- fake dump\n-- holds " + f.db + "\n"}
+		return cliResponse{Stdout: "-- fake dump\n-- holds " + f.db + "\n-- Dump completed\n"}
 	case strings.Contains(script, "information_schema.engines"):
 		// Every table of the fake takes part in transactions.
 		return cliResponse{Stdout: "0\t\t\n"}

@@ -1042,8 +1042,10 @@ table of its database when some are MyISAM or Aria, as an installation
 imported from an older server keeps; the writes of the site then wait until
 the dump ends, and the backup says so. A table emptied or rebuilt while the
 dump reads the database (error 1412) starts the dump again, up to three
-dumps in all. While the dump streams, the backup stops and removes its partial file
-before the free space of its filesystem falls below the larger of 1 GiB and
+dumps in all. A dump that arrives without its last line, `-- Dump completed`,
+is refused as incomplete: no archive is kept and the older ones stay. While
+the dump streams, the backup stops and removes its partial file before the
+free space of its filesystem falls below the larger of 1 GiB and
 2 % of its size: the running database may live there too. An archive
 reaches the disk before it takes its name, and so does the name: an archive
 whose directory could not be flushed once it was named is complete and

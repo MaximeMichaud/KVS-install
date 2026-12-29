@@ -963,7 +963,7 @@ func TestBackupRecordsTheKVSVersion(t *testing.T) {
 case "$6" in
 --help) printf '  -l, --lock-tables   Lock tables.\n' ;;
 *information_schema*) printf '0\t\t\n' ;;
-*mariadb-dump*) printf 'CREATE TABLE t (id int);\n' ;;
+*mariadb-dump*) printf 'CREATE TABLE t (id int);\n-- Dump completed\n' ;;
 *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 `
