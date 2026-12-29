@@ -499,6 +499,27 @@ refuse_other_site_containers() {
     done <<< "$working_dirs"
 }
 
+# Compose neither stops nor removes the container of a profile switched off:
+# after a change of cache in .env, both would answer to the name "cache".
+remove_former_cache() {
+    local domain="$1" site_dir="$2" project profiles former container
+
+    profiles=$(env_file_value "$site_dir/.env" COMPOSE_PROFILES)
+    case ",${profiles//[[:space:]]/}," in
+        *,dragonfly,*,memcached,*|*,memcached,*,dragonfly,*|*,dragonfly,memcached,*|*,memcached,dragonfly,*) return 0 ;;
+        *,dragonfly,*) former=memcached ;;
+        *,memcached,*) former=dragonfly ;;
+        *) return 0 ;;
+    esac
+    project=$(env_file_value "$site_dir/.env" COMPOSE_PROJECT_NAME)
+    [ -n "$project" ] || project=$(compose_default_project "$domain")
+    container=$(manager_docker ps -a --filter "label=com.docker.compose.project=${project}" \
+        --filter "label=com.docker.compose.service=${former}" --format '{{.ID}}') || return 1
+    [ -n "$container" ] || return 0
+    log_info "Removing the former cache of ${domain} (${former})"
+    manager_docker rm -f "$container" >/dev/null
+}
+
 ensure_site_prefix_available() {
     local requested_domain="$1"
     local requested_prefix="$2"
@@ -1935,6 +1956,7 @@ start_site() {
 
     # Start all services
     log_info "Starting services..."
+    remove_former_cache "$domain" "$site_dir"
     manager_docker compose up -d
     STOPPED_CRON_SITE=""
 
@@ -1973,6 +1995,7 @@ stop_site() {
     refuse_other_site_containers "$domain" "$site_dir" || return 1
     log_info "Stopping site: ${domain}"
     cd "$site_dir"
+    remove_former_cache "$domain" "$site_dir"
     manager_docker compose down
 
     log_success "Site ${domain} stopped"

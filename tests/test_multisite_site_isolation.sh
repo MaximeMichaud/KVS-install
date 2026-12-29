@@ -32,6 +32,10 @@ docker() {
     case "$*" in
         'ps --format {{.Names}}') echo kvs-caddy ;;
         'inspect --format '*ACME_EMAIL*' kvs-caddy') echo ACME_EMAIL=admin@example.com ;;
+        'ps -a --filter '*service=dragonfly*) if [[ -e $work/dragonfly ]]; then echo old-cache; fi ;;
+        'ps -a --filter '*service=memcached*) if [[ -e $work/memcached ]]; then echo new-cache; fi ;;
+        'rm -f old-cache') rm "$work/dragonfly" ;;
+        'rm -f new-cache') rm "$work/memcached" ;;
         'ps -a --filter '*working_dir*) awk -F '\t' -v p="$project" '$1 == p { print $2 }' "$work/containers" ;;
         'ps -a --filter '*) awk -F '\t' -v p="$project" '$1 == p { print NR }' "$work/containers" ;;
         'ps -a --format '*) cat "$work/containers" ;;
@@ -169,5 +173,18 @@ bash "$manager" add one.example > "$work/out" 2>&1 || fail "add on a linked webr
 printf 'yes\ny\n' | bash "$manager" remove one.example > "$work/out" 2>&1 || fail "remove with a linked webroot"
 [[ ! -L $work/www/one.example && -s $work/disk/one.example/video ]] || fail "remove followed the webroot link"
 grep -Fq "$work/disk/one.example" "$work/out" || fail "remove reported a linked webroot as deleted and kept its files"
+
+# Compose neither stops nor removes the container of a profile switched off, and
+# both caches answer to the name "cache" on the site's network.
+reset
+bash "$manager" add one.example > "$work/out" 2>&1 || fail "add one.example"
+sed -i 's/^COMPOSE_PROFILES=dragonfly$/COMPOSE_PROFILES=memcached/' "$sites/one.example/.env"
+for action in start stop; do
+    touch "$work/dragonfly" "$work/memcached"
+    KVS_ADMIN_PASSWORD=fixture bash "$manager" "$action" one.example > "$work/out" 2>&1 || fail "$action after a cache change"
+    [[ ! -e $work/dragonfly ]] || fail "$action left the former cache of the site running"
+    [[ -e $work/memcached ]] || fail "$action removed the selected cache itself"
+done
+rm "$work/memcached"
 
 echo "Multi-site isolation tests passed"
