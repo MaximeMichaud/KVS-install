@@ -2427,6 +2427,20 @@ kvs_build_dump_args() {
         --no-tablespaces
         --max-allowed-packet=512M
     )
+    # The same goes for what the restored tables are. skip-opt alone drops
+    # AUTO_INCREMENT, the engines and the character sets of the tables, and
+    # SET NAMES, from a dump that still ends as a complete one; skip-comments
+    # drops the "Dump completed" line the importer asks for.
+    DUMP_ARGS+=(
+        --create-options
+        --set-charset
+        --quote-names
+        --add-drop-table
+        --comments
+        --tz-utc
+        --skip-no-data
+        --skip-no-create-info
+    )
     # MySQL 8 writes column statistics a MariaDB server cannot read back, and
     # the option does not exist in the MariaDB tools, so it is passed only to
     # a tool that advertises it. The same tool records the GTID state of a

@@ -3135,6 +3135,30 @@ test_non_transactional_tables_switch_the_dump_to_table_locks() {
     pass "non transactional tables switch the dump to table locks"
 }
 
+test_inherited_dump_options_do_not_change_what_is_restored() {
+    local site="$TMP_ROOT/inherited-site"
+    local out="$TMP_ROOT/inherited.out"
+    local err="$TMP_ROOT/inherited.err"
+    local option pass count
+
+    make_site "$site"
+    # A [mysqldump] section of the old server is read before the command
+    # line: skip-opt there drops AUTO_INCREMENT and the engines, no-data the
+    # rows, skip-comments the completion line. Every pass answers them all.
+    export STUB_NON_TRANSACTIONAL=1 STUB_VIEWS=ktvs_stats_view
+    run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed: $(cat "$err")"
+    count=0
+    while IFS= read -r pass; do
+        count=$((count + 1))
+        for option in create-options set-charset quote-names add-drop-table comments tz-utc skip-no-data skip-no-create-info; do
+            [[ "$pass" == *"[--$option]"* ]] || fail "an inherited dump option is not overridden by --$option: $pass"
+        done
+    done < <(dump_argv)
+    [ "$count" = 2 ] || fail "the tables and the views are two passes, got $count"
+    unset STUB_NON_TRANSACTIONAL STUB_VIEWS
+    pass "inherited dump options do not change what is restored"
+}
+
 dump_argv() {
     grep -- '^mariadb-dump argv:' "$STUB_LOG" | grep -Fv -- '[--help]' || true
 }
@@ -4823,6 +4847,7 @@ test_native_format_selection_and_bundle_integrity
 test_column_statistics_is_passed_only_to_a_tool_that_knows_it
 test_gtid_state_is_left_out_by_a_tool_that_records_it
 test_non_transactional_tables_switch_the_dump_to_table_locks
+test_inherited_dump_options_do_not_change_what_is_restored
 test_stored_routines_and_events_travel_with_the_dump
 test_routines_or_events_the_server_cannot_list_stay_behind_with_a_warning
 test_views_are_dumped_apart_when_the_tables_are_locked
