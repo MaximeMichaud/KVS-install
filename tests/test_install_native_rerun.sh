@@ -402,6 +402,37 @@ mariadb_source_matches_the_architecture() {
   done
 }
 
+# The README says to size the PHP workers to the site. Every run put its own
+# counts back over them.
+php_workers_sized_by_hand_are_kept() {
+  local pool first
+  PHP=8.3 KVS_PHP_INI_DIR="$case_dir/php"
+  pool="$KVS_PHP_INI_DIR/8.3/fpm/pool.d/www.conf"
+  mkdir -p "${pool%/*}"
+  printf '%s\n' '[www]' 'pm = dynamic' 'pm.max_children = 5' 'pm.start_servers = 2' \
+    'pm.min_spare_servers = 1' 'pm.max_spare_servers = 3' >"$pool"
+  systemctl() { :; }
+  grep() { if [[ "$1" == MemTotal ]]; then echo "MemTotal: $memory kB"; else command grep "$@"; fi; }
+  # workers <max children, start, min spare, max spare>
+  workers() {
+    configure_dynamic_php_fpm >"$case_dir/log" 2>&1 || fail "the PHP-FPM step failed: $(cat "$case_dir/log")"
+    [[ "$(sed -n 's/^pm\..*= //p' "$pool" | tr '\n' ' ')" == "$1 " ]] ||
+      fail "worker counts $(sed -n 's/^pm\..*= //p' "$pool" | tr '\n' ' ')instead of $1"
+  }
+
+  memory=8388608
+  workers "64 16 8 32"
+  first=$(cat "$pool")
+  # Another amount of memory: the installer's own counts follow it.
+  memory=4194304
+  workers "32 8 4 16"
+  sed -i 's/max_children = .*/max_children = 40/' "$pool"
+  workers "40 8 4 16"
+  command grep -q 'set by hand' "$case_dir/log" || fail "the output does not say the counts stay"
+  printf '%s\n' "${first/pm = dynamic/pm = static}" | sed 's/max_children = .*/max_children = 20/' >"$pool"
+  workers "20 16 8 32"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -413,6 +444,7 @@ run_case "a failed key download keeps the apt keyrings" apt_keyrings_survive_a_f
 run_case "the owner's memcached size is kept" memcached_size_is_kept
 run_case "a failed copy keeps the ionCube loader" ioncube_loader_survives_a_failed_copy
 run_case "MariaDB comes from the repository of the server's architecture" mariadb_source_matches_the_architecture
+run_case "PHP workers sized by hand are kept" php_workers_sized_by_hand_are_kept
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

@@ -2658,6 +2658,23 @@ function install_acme.sh() {
     enable_site_vhost
 }
 
+# fpm_pool_sized_by_owner <pool file>: true when its process counts are not
+# the ones a run of this installer derives from a number of children. The
+# copy in <pool file>.bak tells a first run, whose stock counts are not
+# the owner's.
+fpm_pool_sized_by_owner() {
+  local pool="$1" max start min spare name
+  local -a counts=()
+
+  [[ -e "$pool.bak" ]] && ! cmp -s -- "$pool" "$pool.bak" || return 1
+  for name in max_children start_servers min_spare_servers max_spare_servers; do
+    counts+=("$(sed -n "s/^[[:space:]]*pm\.${name}[[:space:]]*=[[:space:]]*\([1-9][0-9]\{0,5\}\)[[:space:]]*\$/\1/p" "$pool" | tail -n 1)")
+  done
+  max=${counts[0]} start=${counts[1]} min=${counts[2]} spare=${counts[3]}
+  [[ -n "$max" && -n "$start" && -n "$min" && -n "$spare" ]] || return 0
+  ((start != (max / 4 < 2 ? 2 : max / 4) || min != (start / 2 < 1 ? 1 : start / 2) || spare != start * 2))
+}
+
 configure_dynamic_php_fpm() {
   # Retrieve the total memory in KB and convert it to MB
   total_memory_kb=$(grep MemTotal /proc/meminfo | awk '{print $2}')
@@ -2683,16 +2700,22 @@ configure_dynamic_php_fpm() {
   # Path to PHP-FPM configuration file for www pool
   php_fpm_conf="${KVS_PHP_INI_DIR:-/etc/php}/$PHP/fpm/pool.d/www.conf"
 
+  if fpm_pool_sized_by_owner "$php_fpm_conf"; then
+    echo "${yellow}The process counts of $php_fpm_conf were set by hand and stay; the ones computed for this server are $max_children, $start_servers, $min_spare_servers and $max_spare_servers.${normal}"
+    systemctl restart php"$PHP"-fpm
+    return
+  fi
+
   # Back up the file as it was before the installer first changed it, and
   # only then: a re-run ("Restart the installation") would otherwise replace
   # that copy with the file the first run already changed.
   [[ -e "${php_fpm_conf}.bak" ]] || cp "$php_fpm_conf" "${php_fpm_conf}.bak"
 
   # Update PHP-FPM configuration with new calculated values
-  sed -i "s/pm.max_children =.*/pm.max_children = $max_children/" "$php_fpm_conf"
-  sed -i "s/pm.start_servers =.*/pm.start_servers = $start_servers/" "$php_fpm_conf"
-  sed -i "s/pm.min_spare_servers =.*/pm.min_spare_servers = $min_spare_servers/" "$php_fpm_conf"
-  sed -i "s/pm.max_spare_servers =.*/pm.max_spare_servers = $max_spare_servers/" "$php_fpm_conf"
+  sed -i -e "s/pm.max_children =.*/pm.max_children = $max_children/" \
+    -e "s/pm.start_servers =.*/pm.start_servers = $start_servers/" \
+    -e "s/pm.min_spare_servers =.*/pm.min_spare_servers = $min_spare_servers/" \
+    -e "s/pm.max_spare_servers =.*/pm.max_spare_servers = $max_spare_servers/" "$php_fpm_conf"
 
   # Restart PHP-FPM to apply changes
   systemctl restart php"$PHP"-fpm
