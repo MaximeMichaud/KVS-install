@@ -4775,15 +4775,8 @@ test_json_detect_stays_utf8_with_a_latin1_directory() {
     for locale in C C.UTF-8; do
         LC_ALL=$locale run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect --json "$site" ||
             fail "detect --json must succeed in $locale: $(cat "$err")"
-        python3 -I - "$out" <<'PY' || fail "the JSON report is not valid UTF-8 in $locale"
-import json
-import sys
-
-with open(sys.argv[1], encoding='utf-8') as report:
-    paths = [entry['path'] for entry in json.load(report)['storage']['entries']]
-assert 'caf\u00e9' in paths, paths
-assert 'vid\ufffdos' in paths, paths
-PY
+        assert_json "$out" 'u"caf\u00e9" in [entry["path"] for entry in report["storage"]["entries"]]'
+        assert_json "$out" 'u"vid\ufffdos" in [entry["path"] for entry in report["storage"]["entries"]]'
     done
     pass "the JSON report stays UTF-8 with a Latin-1 directory"
 }
