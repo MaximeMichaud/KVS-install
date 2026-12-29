@@ -363,6 +363,26 @@ test_definer_text_in_row_data_is_kept_on_every_line() {
     pass "DEFINER text in row data is kept on every line of an INSERT"
 }
 
+# MariaDB takes a role as definer, and dumps it without a host.
+test_the_definer_of_a_role_is_dropped() {
+    local dump="$TMP_ROOT/definer-role.sql" text='DEFINER=`keep`'
+
+    make_dump "$dump" yes
+    {
+        echo '/*!50003 CREATE*/ /*!50017 DEFINER=`staff`*/ /*!50003 TRIGGER `t` BEFORE INSERT ON `ktvs_options` FOR EACH ROW SET NEW.value = 1 */;'
+        echo 'CREATE DEFINER=`staff` FUNCTION `kvs_one`() RETURNS int RETURN 1;'
+        printf "INSERT INTO \`ktvs_options\` VALUES\n('NOTE','%s');\n" "$text"
+    } >> "$dump"
+    import_prepare_dump "$dump" ktvs_ 7.0.2 /home/old/www /var/www/kvs "$TMP_ROOT/definer-role.out" token >/dev/null ||
+        fail "a dump with a role as definer must be prepared"
+    if grep -F 'DEFINER=`staff`' "$TMP_ROOT/definer-role.out" >/dev/null; then
+        fail "a role that does not exist here must not stay the definer: $(grep -F 'DEFINER=`staff`' "$TMP_ROOT/definer-role.out")"
+    fi
+    grep -Fxq 'CREATE  FUNCTION `kvs_one`() RETURNS int RETURN 1;' "$TMP_ROOT/definer-role.out" || fail "the routine itself must stay"
+    grep -Fq "('NOTE','$text')" "$TMP_ROOT/definer-role.out" || fail "row data must never be rewritten"
+    pass "the DEFINER of a role is dropped like the one of a user"
+}
+
 # The container database is named after the domain, as the old one can be:
 # dropping it would leave the replay without a database.
 test_drop_database_never_reaches_the_replay() {
@@ -1458,6 +1478,7 @@ test_an_old_rsync_on_the_old_server_runs_one_stream
 test_prepared_dump_loads_into_the_container_database
 test_a_dump_that_creates_tables_if_missing_is_accepted
 test_definer_text_in_row_data_is_kept_on_every_line
+test_the_definer_of_a_role_is_dropped
 test_drop_database_never_reaches_the_replay
 test_sql_escaping_survives_quotes_and_like_wildcards
 test_a_trailing_slash_in_project_path_still_moves_the_server_paths
