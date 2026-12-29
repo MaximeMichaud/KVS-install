@@ -113,6 +113,107 @@ func (s *stack) onCheckout(version string) {
 	}
 }
 
+// The .env of a checkout may leave the MariaDB series to its compose file,
+// whose default is the series its data files have. The .env.example of a
+// release names the default of that release, which an upgrade must not write
+// there: the checkout would read it once it is back, and start a newer
+// server on its data files, which no older one opens again.
+func TestCheckoutWithoutASeriesKeepsItsMariaDB(t *testing.T) {
+	example := map[string]string{"docker/.env.example": "DOMAIN=\nMARIADB_VERSION=12.3\nPHP_VERSION=8.1\n"}
+	for _, tc := range []struct {
+		name    string
+		restore func(s *stack) error
+	}{
+		{"a manual rollback", func(s *stack) error {
+			if err := s.upgrade(s.runner()); err != nil {
+				s.t.Fatalf("upgrade: %v", err)
+			}
+			s.fresh()
+			return s.rollback(s.runner())
+		}},
+		{"an upgrade that fails", func(s *stack) error {
+			s.f.behave(registry+"php:1.1.0-php8.1", behavior{unhealthy: true})
+			if err := s.upgrade(s.runner(quick)); !errors.Is(err, ErrRolledBack) {
+				return err
+			}
+			return nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStack(t, "11.8", rel{version: "1.0.0"}, rel{version: "1.1.0", files: example})
+			s.asCheckout()
+			s.defaultSeries("11.8")
+			// The engine may hold the newer series, another stack's for
+			// instance, or pull it: compose then starts it.
+			s.f.with(func(f *fakeDocker) {
+				f.held = append(f.held, &fakeImage{id: digestOf("id mariadb:12.3"), repo: "mariadb", digest: digestOf("mariadb:12.3"), tags: []string{"12.3"}, series: "12.3"})
+			})
+			if err := tc.restore(s); err != nil {
+				t.Fatal(err)
+			}
+			s.onCheckout("1.0.0")
+			if value, ok := s.env()[mariadbVersionKey]; ok {
+				t.Errorf("MARIADB_VERSION=%s in the .env of a checkout that ran without it", value)
+			}
+			if _, _, _, dataSeries := s.world(); dataSeries != "11.8" {
+				t.Errorf("the data files are now of MariaDB %s, want 11.8", dataSeries)
+			}
+		})
+	}
+}
+
+// A .env that names the PHP series by KVS_PHP_VERSION alone gets no
+// PHP_VERSION either: it is read first, so the default of the release would
+// have the next upgrade move the site to that series.
+func TestUpgradeKeepsThePHPSeriesNamedByKVSPHPVersion(t *testing.T) {
+	both := []string{"8.1", "8.3"}
+	s := newStack(t, "", rel{version: "1.0.0", php: both}, rel{version: "1.1.0", php: both, files: map[string]string{"docker/.env.example": "DOMAIN=\nPHP_VERSION=8.1\n"}})
+	inst, err := instance.Detect(s.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inst.UnsetEnv("PHP_VERSION"); err != nil {
+		t.Fatal(err)
+	}
+	s.setEnv("KVS_PHP_VERSION", "8.3")
+	if err := s.upgrade(s.runner()); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	if got := s.running("php-fpm"); got != s.pin("1.1.0", "php-fpm@8.3") {
+		t.Fatalf("php-fpm runs %s after the upgrade, want PHP 8.3", got)
+	}
+	if _, plan := s.plan(s.runner()); !plan.UpToDate {
+		t.Errorf("right after the upgrade, the next one would %s", plan.action())
+	}
+}
+
+// defaultSeries is a checkout whose compose file defaults to series and
+// whose .env names none.
+func (s *stack) defaultSeries(series string) {
+	s.t.Helper()
+	inst, err := instance.Detect(s.root)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if err := inst.UnsetEnv(mariadbVersionKey); err != nil {
+		s.t.Fatal(err)
+	}
+	state := s.state()
+	path := "docker/docker-compose.yml"
+	content := strings.Replace(s.file(path), "MARIADB_VERSION:-12.3", "MARIADB_VERSION:-"+series, 1)
+	for _, root := range []string{s.root, filepath.Join(inst.ReleasesDir(), state.Current)} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte(content), 0o644); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	if state.Checksums, err = release.Checksums(s.root, state.Files); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := inst.SaveState(state); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
 // A stack installed from main when its last commit is the newest release
 // is adopted at that release, and its first upgrade applies the same
 // release again with the release images. Its rollback returns to the

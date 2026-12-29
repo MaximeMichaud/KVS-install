@@ -641,7 +641,8 @@ manifest, queries GitHub releases or writes the update reminder cache.
    files the new version no longer ships. Only release files: `docker/.env`,
    the files of the site, the database and the backups are never part of a
    release. `docker/.env` gains the settings the release adds (from its
-   `docker/.env.example`, the values already there kept), the image of each
+   `docker/.env.example`, the values already there kept, and never a
+   `MARIADB_VERSION` or a `PHP_VERSION` it lacks), the image of each
    variant (`KVS_PHP_FPM_IMAGE`, `KVS_CRON_IMAGE`, `KVS_MARIADB_IMAGE`), and
    a `COMPOSE_FILE` that ends with the release override,
    `docker-compose.release.yml`, after the operator's override when there is

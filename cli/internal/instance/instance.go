@@ -382,7 +382,11 @@ func (i *Instance) writeEnv(data []byte, mode os.FileMode) error {
 
 // mergeKept are the keys a merge never adds: the operator gives them their
 // value at install time, or the setup owns them, so a release example must
-// never resurrect one with its default.
+// never resurrect one with its default. The series of MariaDB and of PHP say
+// what the stack runs: a live file without them leaves the choice to its
+// compose file or to KVS_PHP_VERSION. The default of a newer release would
+// have a rollback start a newer MariaDB on the data files, or the next
+// upgrade move the site to another PHP.
 var mergeKept = map[string]bool{
 	"DOMAIN":                true,
 	"EMAIL":                 true,
@@ -395,6 +399,8 @@ var mergeKept = map[string]bool{
 	"TABLES_PREFIX":         true,
 	"KVS_IMPORT_COMPLETED":  true,
 	"KVS_STACK_VERSION":     true,
+	"MARIADB_VERSION":       true,
+	"PHP_VERSION":           true,
 }
 
 // MergeEnv appends to the live .env every setting of the release's
