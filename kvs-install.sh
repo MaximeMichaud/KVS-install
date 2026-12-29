@@ -2191,7 +2191,8 @@ function aptinstall_memcached() {
     echo "Installing Memcached..."
     apt_install memcached || return $?
     echo "Configuring Memcached to use 256 MB of RAM..."
-    sed -i 's/-m 64/-m 256/' /etc/memcached.conf
+    # Debian's own value only: "-m 640" is the owner's.
+    sed -i 's/^-m 64[[:space:]]*$/-m 256/' /etc/memcached.conf
     systemctl restart memcached
 
   echo "Memcached installation and configuration complete."

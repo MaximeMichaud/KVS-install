@@ -343,6 +343,21 @@ apt_keyrings_survive_a_failed_download() {
   done
 }
 
+# The stock "-m 64" was looked for anywhere: an owner's "-m 640" became
+# "-m 2560", 2.5 GB that the server may not have.
+memcached_size_is_kept() {
+  local size
+  apt-get() { :; }
+  systemctl() { :; }
+  sed() { command sed "${@/#\/etc\/memcached.conf/$case_dir/memcached.conf}"; }
+  while read -r size; do
+    printf '%s\n' '-d' "-m ${size%:*}" '-p 11211' >"$case_dir/memcached.conf"
+    aptinstall_memcached >"$case_dir/log" 2>&1 || fail "the memcached step failed: $(cat "$case_dir/log")"
+    grep -Fxq -- "-m ${size#*:}" "$case_dir/memcached.conf" ||
+      fail "-m ${size%:*} became $(grep -- '^-m' "$case_dir/memcached.conf")"
+  done <<<$'640:640\n1024:1024\n64:256\n256:256'
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -351,6 +366,7 @@ run_case "the nginx files a run replaces are kept" replaced_nginx_files_are_kept
 run_case "a valid certificate survives a failed issue" valid_certificate_survives_a_failed_issue
 run_case "the names of the certificate survive the run" certificate_names_survive_the_rerun
 run_case "a failed key download keeps the apt keyrings" apt_keyrings_survive_a_failed_download
+run_case "the owner's memcached size is kept" memcached_size_is_kept
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"
