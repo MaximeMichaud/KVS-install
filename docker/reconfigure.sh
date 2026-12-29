@@ -1701,6 +1701,49 @@ acme_api_matches_provider() {
     esac
 }
 
+# As in setup.sh: acme.sh --install-cert writes the new pair over the one Nginx
+# serves, key first. The copy stays inside the acme container.
+certificate_pair() {
+    # shellcheck disable=SC2016  # Expanded inside the container.
+    docker exec "$ACME_CONTAINER" sh -c '
+        set -eu
+        umask 077
+        action=$1 live=$2 saved=$3
+        case "$action" in
+            save)
+                rm -rf "$saved"
+                mkdir -p "$saved"
+                for name in cert.pem key.pem; do
+                    if [ -e "$live/$name" ]; then cp -p "$live/$name" "$saved/$name"; fi
+                done
+                : > "$saved/.complete"
+                ;;
+            restore)
+                [ -e "$saved/.complete" ] || exit 1
+                for name in key.pem cert.pem; do
+                    if [ -e "$saved/$name" ]; then
+                        cp -p "$saved/$name" "$live/.$name.previous"
+                        mv -f "$live/.$name.previous" "$live/$name"
+                    else
+                        rm -f "$live/$name"
+                    fi
+                done
+                rm -rf "$saved"
+                ;;
+            discard) rm -rf "$saved" ;;
+            *) exit 2 ;;
+        esac
+    ' sh "$1" "/etc/nginx/ssl/${DOMAIN}" /tmp/kvs-previous-certificate
+}
+
+restore_certificate_pair() {
+    if certificate_pair restore; then
+        echo "The certificate Nginx had is back in /etc/nginx/ssl/${DOMAIN}"
+    else
+        echo -e "${RED}ERROR: Could not put back the certificate Nginx had in /etc/nginx/ssl/${DOMAIN}${NC}"
+    fi
+}
+
 issue_and_install_public_certificate() {
     local acme_output
     local acme_status=0
@@ -1763,6 +1806,10 @@ issue_and_install_public_certificate() {
         echo -e "${RED}ERROR: ACME did not persist the requested certificate provider${NC}"
         return 1
     fi
+    if ! certificate_pair save; then
+        echo -e "${RED}ERROR: Could not save the certificate Nginx serves before installing the new one${NC}"
+        return 1
+    fi
     if ! docker exec "$ACME_CONTAINER" acme.sh --install-cert \
         -d "$DOMAIN" \
         --ecc \
@@ -1770,12 +1817,15 @@ issue_and_install_public_certificate() {
         --fullchain-file "/etc/nginx/ssl/${DOMAIN}/cert.pem" \
         --reloadcmd true; then
         echo -e "${RED}ERROR: Certificate installation failed${NC}"
+        restore_certificate_pair
         return 1
     fi
     if ! nginx_certificate_matches_provider "$SSL_PROVIDER"; then
         echo -e "${RED}ERROR: Installed certificate was not issued by the requested provider${NC}"
+        restore_certificate_pair
         return 1
     fi
+    certificate_pair discard || true
     if ! docker exec "$NGINX_CONTAINER" nginx -t >/dev/null; then
         echo -e "${RED}ERROR: Nginx rejected the installed certificate${NC}"
         return 1

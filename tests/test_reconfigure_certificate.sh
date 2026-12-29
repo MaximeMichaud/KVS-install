@@ -9,6 +9,7 @@ live=$work/ssl/$DOMAIN
 mkdir -p "$live" "$work/bin" "$work/cache"
 export PATH="$work/bin:$PATH" live
 include_www_for_domain() { return 0; }
+# shellcheck disable=SC2329  # Called by the functions under test.
 docker() (
     if [ "$1" = compose ]; then
         [ "${*:1:7}" = 'compose run --rm --no-deps -T --entrypoint sh' ] || exit 1
@@ -106,4 +107,54 @@ backup=$(sed -n 's/^Previous TLS files saved in //p' "$work/output")
 [ "$(readlink "$backup/cert.pem")" = gone ]
 [ "$(readlink "$backup/key.pem")" = missing ]
 nginx_certificate_matches_provider selfsigned
-echo 'PASS: staged certificates, preserved backups and rename rollback'
+
+# acme.sh --install-cert writes the new pair over the served one, key first.
+# Cut short (a full disk) or refused by the check that follows, it must leave
+# the pair Nginx had: a restart replaces a mismatched one by a self-signed one.
+export ACME_CONTAINER=acme SSL_PROVIDER=letsencrypt EMAIL=admin@example.com
+export CYAN='' RED='' NC=''
+eval "$(sed -n '/^certificate_pair() {/,/^}/p; /^restore_certificate_pair() {/,/^}/p; /^issue_and_install_public_certificate() {/,/^}/p' "$root/docker/reconfigure.sh")"
+get_configured_acme_api() { echo https://acme-v02.api.letsencrypt.org/directory; }
+acme_api_matches_provider() { return 0; }
+nginx_certificate_can_be_checked() { return 0; }
+nginx_certificate_matches_provider() { [ "$INSTALL" = complete ] && [ -e "$work/installed" ]; }
+docker() (
+    [ "$1" = exec ]
+    shift
+    case "$1 $2 ${3-}" in
+        'acme acme.sh --issue') ;;
+        'acme acme.sh --install-cert')
+            echo new-key > "$live/key.pem"
+            [ "$INSTALL" != interrupted ] || exit 1
+            echo new-certificate > "$live/cert.pem"
+            : > "$work/installed" ;;
+        'acme sh -c')
+            script=${4//\/etc\/nginx\/ssl/$work\/ssl}
+            shift 4
+            sh -c "$script" "$1" "$2" "$live" "$work/saved" ;;
+        'fixture nginx '*|'fixture sh '*) ;;
+        *) echo "unexpected: $*" >&2; exit 1 ;;
+    esac
+)
+for INSTALL in interrupted refused complete; do
+    rm -f "$live/"*.pem "$work/installed"
+    cp "$work/cache/"*.pem "$live/"
+    if issue_and_install_public_certificate > "$work/output" 2>&1; then status=0; else status=1; fi
+    if [ "$INSTALL" = complete ]; then
+        [ "$status" = 0 ] || { echo 'FAIL: valid installation'; cat "$work/output"; exit 1; }
+        [ "$(<"$live/key.pem")" = new-key ] || { echo 'FAIL: new certificate undone'; exit 1; }
+    else
+        [ "$status" = 1 ] || { echo "FAIL: accepted an $INSTALL installation"; exit 1; }
+        for file in key.pem cert.pem; do
+            cmp "$work/cache/$file" "$live/$file" ||
+                { echo "FAIL: $file not put back after an $INSTALL installation"; exit 1; }
+        done
+    fi
+    [ ! -e "$work/saved" ] || { echo "FAIL: copy left after an $INSTALL installation"; exit 1; }
+done
+# Without an earlier pair, no half of the new one stays.
+rm -f "$live/"*.pem "$work/installed"
+INSTALL=interrupted
+! issue_and_install_public_certificate > "$work/output" 2>&1 || { echo 'FAIL: accepted a first installation cut short'; exit 1; }
+[ -z "$(ls "$live"/*.pem 2>/dev/null)" ] || { echo 'FAIL: half a first installation stayed'; exit 1; }
+echo 'PASS: staged certificates, preserved backups, rename and installation rollback'
