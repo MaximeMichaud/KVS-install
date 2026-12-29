@@ -433,6 +433,40 @@ php_workers_sized_by_hand_are_kept() {
   workers "20 16 8 32"
 }
 
+# The default series moved from 11.8 to 12.3: the same command, run again
+# later, upgraded the database server for good without a word.
+mariadb_series_is_kept() {
+  local asked
+  APT_SOURCES_DIR="$case_dir"
+  # defaults [variable=value...]: the series a headless run selects.
+  defaults() (
+    unset database_ver DATABASE_VER
+    HEADLESS=y INSTALL_TYPE=2
+    [[ -z "${1:-}" ]] || declare "$1"
+    initialize_runtime_defaults
+    echo "$database_ver"
+  )
+  # offered: the answer the menu suggests.
+  offered() (
+    DATABASE_VER="" AUTOPACKAGEUPDATE="" IONCUBE=""
+    HEADLESS=n
+    prompt_read() {
+      [[ "${!#}" != DATABASE_VER ]] || { echo "$5" >"$case_dir/offered"; exit 0; }
+      printf -v "${!#}" '%s' "$5"
+    }
+    installQuestions >/dev/null 2>&1
+  )
+
+  [[ "$(defaults)" == 12.3 ]] || fail "a new server gets $(defaults)"
+  echo "deb [signed-by=/usr/share/keyrings/mariadb.gpg arch=amd64] https://dlm.mariadb.com/repo/mariadb-server/11.8/repo/debian trixie main" \
+    >"$case_dir/mariadb.list"
+  [[ "$(defaults)" == 11.8 ]] || fail "a re-run moves a server from MariaDB 11.8 to $(defaults)"
+  [[ "$(defaults database_ver=12.3)" == 12.3 ]] || fail "an explicit series is ignored"
+  offered
+  asked=$(cat "$case_dir/offered")
+  [[ "$asked" == 2 ]] || fail "the menu suggests $asked on a server with MariaDB 11.8"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -445,6 +479,7 @@ run_case "the owner's memcached size is kept" memcached_size_is_kept
 run_case "a failed copy keeps the ionCube loader" ioncube_loader_survives_a_failed_copy
 run_case "MariaDB comes from the repository of the server's architecture" mariadb_source_matches_the_architecture
 run_case "PHP workers sized by hand are kept" php_workers_sized_by_hand_are_kept
+run_case "a run without database_ver keeps the MariaDB series" mariadb_series_is_kept
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

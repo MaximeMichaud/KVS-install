@@ -278,7 +278,14 @@ progress_success() {
   fi
 }
 #################################################################
+# The MariaDB series an earlier standalone run took its packages from.
+configured_mariadb_series() {
+  sed -n 's|^deb .*//dlm\.mariadb\.com/repo/mariadb-server/\([0-9][0-9]*\.[0-9][0-9]*\)/repo/.*|\1|p' \
+    "${APT_SOURCES_DIR:-/etc/apt/sources.list.d}/mariadb.list" 2>/dev/null | head -n 1
+}
+
 initialize_runtime_defaults() {
+  local series
   export DEBIAN_FRONTEND=noninteractive
   webserver=nginx
 
@@ -286,7 +293,10 @@ initialize_runtime_defaults() {
   if [[ $HEADLESS == "y" ]]; then
     INSTALL_TYPE=${INSTALL_TYPE:-1}  # 1=Docker (default), 2=Standalone
     MENU_OPTION=${MENU_OPTION:-1}    # 1=Restart install, 2=Add site, 3=Update PMA, 4=Update script, 5=Quit
-    database_ver=${database_ver:-${DATABASE_VER:-12.3}}
+    # A server keeps its series: apt moves the databases to a newer one at
+    # once, and there is no way back.
+    series=$(configured_mariadb_series)
+    database_ver=${database_ver:-${DATABASE_VER:-${series:-12.3}}}
     IONCUBE=${IONCUBE:-YES}
     AUTOPACKAGEUPDATE=${AUTOPACKAGEUPDATE:-YES}
     SSL_PROVIDER=${SSL_PROVIDER:-letsencrypt}  # letsencrypt, zerossl, or selfsigned
@@ -629,6 +639,8 @@ configure_php_for_kvs_archive() {
 }
 
 function installQuestions() {
+  local series_choice
+
   if [[ $HEADLESS != "y" ]]; then
     yes '' | sed 20q
     echo "${cyan}Welcome to KVS-install !"
@@ -694,8 +706,13 @@ function installQuestions() {
     echo "Even if this was the case, tables can be migrated from MYISAM to InnoDB."
     echo "Some have done so, but the end result was never studied thoroughly."
     echo "The risk taken is probably not worth the performance difference if the case."
+    case "$(configured_mariadb_series)" in
+    11.8) series_choice=2 ;;
+    11.4) series_choice=3 ;;
+    *) series_choice=1 ;;
+    esac
     until [[ "$DATABASE_VER" =~ ^[1-3]$ ]]; do
-      prompt_read -p "Version [1-3]: " -e -i 1 DATABASE_VER
+      prompt_read -p "Version [1-3]: " -e -i "$series_choice" DATABASE_VER
     done
     case $DATABASE_VER in
     1)
