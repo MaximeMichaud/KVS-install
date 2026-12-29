@@ -120,5 +120,19 @@ PHP
     pass 'setup.php gives the values PHP ends up with'
 }
 
+# The JSON report gave an empty message for a setup_db.php it refuses.
+test_json_says_why_setup_db_is_refused() {
+    local site="$TEST_DIR/json-reason"
+
+    make_site "$site"
+    write_setup_db "$site" "'localhost'" '"Qz9Kq$word"'
+    run_export detect --json --no-size "$site" && fail 'a password PHP would expand must be refused'
+    grep -q '"code":"inspection_failed","message":"[^"]*setup_db.php: the double quoted value of DB_PASS' "$OUT" ||
+        fail "the JSON report must say why: $(cat "$OUT")"
+    grep -q Qz9Kq "$OUT" "$ERR" && fail 'the reason must not show the password'
+    pass 'the JSON report says why setup_db.php is refused'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
+test_json_says_why_setup_db_is_refused

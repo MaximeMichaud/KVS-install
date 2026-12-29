@@ -700,11 +700,14 @@ kvs_php_unescape_double() {
 # only warns). The value is returned already unescaped. A double quoted
 # value PHP would expand (an escape other than \" \\ \$, or a variable)
 # and an unterminated one are refused: status 1 with the reason on stderr.
+# The third argument names the variable that gets the value: in a command
+# substitution the reason would never reach the JSON report.
 kvs_define_value() {
     local file="$1"
     local name="$2"
     local code rest q value c re
 
+    printf -v "$3" '%s' ""
     [ -f "$file" ] || return 1
     code=$(kvs_php_strip_comments "$(cat "$file")")
 
@@ -746,11 +749,12 @@ kvs_define_value() {
     done
 
     if [ "$q" = "'" ]; then
-        kvs_php_unescape "$value"
-    elif ! kvs_php_unescape_double "$value"; then
+        value=$(kvs_php_unescape "$value")
+    elif ! value=$(kvs_php_unescape_double "$value"); then
         kvs_error "$file: the double quoted value of $name holds an escape sequence or a \$ that PHP would expand; write it in single quotes"
         return 1
     fi
+    printf -v "$3" '%s' "$value"
 }
 
 # What the summary and the detect output show instead of the password.
@@ -3679,10 +3683,10 @@ kvs_collect() {
         kvs_error "$setup_db is not readable by $(id -un), run this as root or give this user passwordless sudo"
         return 1
     fi
-    DB_HOST_RAW=$(kvs_define_value "$setup_db" DB_HOST) || return 1
-    DB_USER=$(kvs_define_value "$setup_db" DB_LOGIN) || return 1
-    DB_NAME=$(kvs_define_value "$setup_db" DB_DEVICE) || return 1
-    DB_PASSWORD=$(kvs_define_value "$setup_db" DB_PASS) || return 1
+    kvs_define_value "$setup_db" DB_HOST DB_HOST_RAW || return 1
+    kvs_define_value "$setup_db" DB_LOGIN DB_USER || return 1
+    kvs_define_value "$setup_db" DB_DEVICE DB_NAME || return 1
+    kvs_define_value "$setup_db" DB_PASS DB_PASSWORD || return 1
     DB_PASSWORD_HINT=$(kvs_mask_password "$DB_PASSWORD")
     HOST_NAME=$(kvs_hostname)
     kvs_detect_tools || return 1
