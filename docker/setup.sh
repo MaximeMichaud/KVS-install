@@ -5024,6 +5024,18 @@ if (( ${#port_settings[@]} )); then
     set_env_value "${port_settings[@]}" || exit 1
 fi
 
+# The loopback ports saved in .env: Compose also takes 0 and a range there,
+# which the port checks further down cannot follow.
+for KVS_PORT_VARIABLE in MARIADB_HOST_PORT CACHE_HOST_PORT MANTICORE_MYSQL_HOST_PORT MANTICORE_HTTP_HOST_PORT; do
+    [ -n "${!KVS_PORT_VARIABLE:-}" ] || continue
+    if ! validate_port_override "$KVS_PORT_VARIABLE" "${!KVS_PORT_VARIABLE}"; then
+        echo -e "${RED}ERROR: ${KVS_PORT_VARIABLE} is not a valid port.${NC}" >&2
+        echo "  value: ${!KVS_PORT_VARIABLE} (in .env)" >&2
+        echo "  use a number from 1 to 65535." >&2
+        exit 1
+    fi
+done
+
 if [ -n "$KVS_DOMAIN_OVERRIDE" ]; then
     DOMAIN="$KVS_DOMAIN_OVERRIDE"
 fi

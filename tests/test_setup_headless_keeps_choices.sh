@@ -272,4 +272,22 @@ run_case new-stack headless '' make_new_stack_env
 assert_env "$ENV_FILE" COMPOSE_PROJECT_NAME kvs-renamed
 echo "ok 9 - a prefix edited by hand does not move the site to an empty database"
 
+# 10. Host ports of .env that Compose takes and the port checks cannot: the
+# run ended with status 1 and no message once the images were built.
+for bad in MARIADB_HOST_PORT=0 MARIADB_HOST_PORT=3306-3310 CACHE_HOST_PORT=0 MANTICORE_HTTP_HOST_PORT=9308-9310; do
+    make_port_env() {
+        make_installed_env "$1"
+        sed -i "s/^${bad%%=*}=.*/$bad/" "$1"
+    }
+    REFUSED="ERROR: ${bad%%=*} is not a valid port."
+    run_case "port-${bad/=/-}" headless '' make_port_env
+done
+REFUSED=''
+make_empty_port_env() {
+    make_installed_env "$1"
+    sed -i 's/^MARIADB_HOST_PORT=.*/MARIADB_HOST_PORT=/' "$1"
+}
+run_case empty-port headless '' make_empty_port_env
+echo "ok 10 - a saved host port the setup cannot check is refused with its name"
+
 echo "PASS: setup keeps saved prefix, SSL and cache choices and still names a fresh install"
