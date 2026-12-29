@@ -8179,6 +8179,7 @@ configure_direct_acme_certificate() {
     local acme_output
     local acme_status=0
     local configured_acme_api
+    local certificate_status=0
     local force_issuance=false
     local -a acme_args
 
@@ -8216,7 +8217,11 @@ configure_direct_acme_certificate() {
         ! acme_api_matches_provider "$configured_acme_api"; then
         force_issuance=true
     fi
-    if ! nginx_has_public_certificate "$SSL_PROVIDER"; then
+    # 42 says that the certificate was examined and does not suit. A check that
+    # could not run, as while Nginx keeps restarting, forces nothing: every
+    # rerun would use up the limits of the authority.
+    nginx_has_public_certificate "$SSL_PROVIDER" || certificate_status=$?
+    if [ "$certificate_status" -eq 42 ]; then
         force_issuance=true
     fi
     if [ "$force_issuance" = true ]; then

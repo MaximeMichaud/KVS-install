@@ -199,7 +199,13 @@ nginx_has_public_certificate() {
             result=${results[$((${#results[@]} - 1))]}
         fi
     fi
-    [ "$result" = true ]
+    case "$result" in
+        true) return 0 ;;
+        # The probe could not run: Nginx keeps restarting, for example.
+        error) return 1 ;;
+        # What the real one answers once it has examined the certificate.
+        *) return 42 ;;
+    esac
 }
 
 run_case() {
@@ -274,6 +280,25 @@ grep -Fq -- '--server zerossl --force' "$TEST_DIR/provider-retry.calls" ||
 [ "$(grep -Fc 'validate-certificate zerossl' "$TEST_DIR/provider-retry.calls")" -eq 2 ] ||
     fail "the requested provider was not checked before and after issuance"
 unset MOCK_INITIAL_ACME_API MOCK_CERT_RESULTS
+
+# A certificate that could not be examined says nothing about its issuer:
+# forcing an issuance then would use up the limits of the authority on every
+# rerun, for an Nginx that a new certificate does not repair.
+MOCK_CERT_RESULTS='error,error'
+export MOCK_CERT_RESULTS
+if run_case probe-error example.com letsencrypt; then
+    fail "a certificate that could not be checked was accepted"
+fi
+grep -Fq 'acme.sh --issue -d example.com' "$TEST_DIR/probe-error.calls" ||
+    fail "acme.sh was not asked for a certificate that is missing or due"
+if grep -Eq -- '--issue .*--force( |$)' "$TEST_DIR/probe-error.calls"; then
+    fail "an issuance was forced although the certificate could not be checked"
+fi
+grep -Fxq 'certificate-pair restore' "$TEST_DIR/probe-error.calls" ||
+    fail "the pair Nginx served was not put back after an unverified install"
+MOCK_CERT_RESULTS='error,true'
+run_case probe-late example.com letsencrypt || fail "a certificate checked after its install was refused"
+unset MOCK_CERT_RESULTS
 
 MOCK_CALLS="$TEST_DIR/issue-failure.calls"
 MOCK_ACME_API_STATE="$TEST_DIR/issue-failure.api-state"
