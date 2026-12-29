@@ -4025,9 +4025,13 @@ kvs_publish_export() {
 # A tar that is not GNU tar gets no such tolerance: the one of BusyBox exits
 # 1 on every error, a full disk and a file it cannot open included, so any
 # status but 0 fails the archive. Its lines are still shown.
+# A bad sector looks like a file that shrank when the read that met it
+# returned the bytes before it. Each of these files is read again, under the
+# directory of the error file, where the members are named from: one that
+# cannot be read to its end fails the archive. Another run would pad it too.
 kvs_archive_tar_ok() {
     local status="$1" errfile="$2" line member
-    local removed="" shrank="" other="no"
+    local removed="" shrank="" unread="" other="no"
 
     if [ -s "$errfile" ]; then
         while IFS= read -r line; do
@@ -4036,11 +4040,16 @@ kvs_archive_tar_ok() {
                 *": file changed as we read it") ;;
                 *": File removed before we read it")
                     member=${line%": File removed before we read it"}
-                    removed="$removed ${member#tar: }"
+                    kvs_tar_member "${member#*: }"
+                    removed="$removed $(kvs_printable "$KVS_FIELD")"
                     ;;
                 *": File shrank by "*)
                     member=${line%%": File shrank by "*}
-                    shrank="$shrank ${member#tar: }"
+                    kvs_tar_member "${member#*: }"
+                    shrank="$shrank $(kvs_printable "$KVS_FIELD")"
+                    if [ -e "${errfile%/*}/$KVS_FIELD" ] && ! cat -- "${errfile%/*}/$KVS_FIELD" > /dev/null; then
+                        unread="$unread $(kvs_printable "$KVS_FIELD")"
+                    fi
                     ;;
                 *) other="yes" ;;
             esac
@@ -4049,6 +4058,10 @@ kvs_archive_tar_ok() {
     [ "$status" -eq 0 ] && return 0
     kvs_detect_tar
     [ "$status" -eq 1 ] && [ "$TAR_KIND" = gnu ] || return 1
+    if [ -n "$unread" ]; then
+        kvs_error "this server cannot read these files to their end (a failing disk?), and tar completed them with zeros:$unread; repair them or leave them behind with --exclude <path>"
+        return 1
+    fi
     kvs_warn "files changed, were removed, or shrank under the site while the archive was read"
     [ -z "$removed" ] || kvs_warn "missing from the archive, removed before tar read them:$removed"
     [ -z "$shrank" ] || kvs_warn "padded with zeros in the archive, they shrank while tar read them:$shrank"
@@ -4062,6 +4075,13 @@ kvs_archive_tar_ok() {
         kvs_warn "the archive holds every file, a changed one as tar read it; a re-run captures their current state"
     fi
     return 0
+}
+
+# kvs_tar_member <name>: KVS_FIELD is the name of a member as it is, from a
+# message of GNU tar, which escapes the colon, the backslash and every byte
+# that is no printable ASCII (LC_ALL=C).
+kvs_tar_member() {
+    printf -v KVS_FIELD '%b' "${1//\\:/:}"
 }
 
 # kvs_path_excluded <relative path>: the path is left out of the archive by
@@ -4767,14 +4787,14 @@ kvs_command_archive() {
         return 1
     fi
     if [ "$output" = "-" ]; then
-        "$TAR_CMD" -chf - ${TAR_EXCLUDES[@]+"${TAR_EXCLUDES[@]}"} -C "$STAGING_DIR" "$KVS_ARCHIVE_SITE_DIR" "$dump_name" "$KVS_MANIFEST_NAME" < /dev/null 2> "$STAGING_DIR/tar-stderr"
+        LC_ALL=C "$TAR_CMD" -chf - ${TAR_EXCLUDES[@]+"${TAR_EXCLUDES[@]}"} -C "$STAGING_DIR" "$KVS_ARCHIVE_SITE_DIR" "$dump_name" "$KVS_MANIFEST_NAME" < /dev/null 2> "$STAGING_DIR/tar-stderr"
         if ! kvs_archive_tar_ok "$?" "$STAGING_DIR/tar-stderr"; then
             kvs_error "tar failed, the archive on stdout is incomplete"
             return 1
         fi
         return 0
     fi
-    "$TAR_CMD" -chf "$STAGING_DIR/export" ${TAR_EXCLUDES[@]+"${TAR_EXCLUDES[@]}"} -C "$STAGING_DIR" "$KVS_ARCHIVE_SITE_DIR" "$dump_name" "$KVS_MANIFEST_NAME" < /dev/null 2> "$STAGING_DIR/tar-stderr"
+    LC_ALL=C "$TAR_CMD" -chf "$STAGING_DIR/export" ${TAR_EXCLUDES[@]+"${TAR_EXCLUDES[@]}"} -C "$STAGING_DIR" "$KVS_ARCHIVE_SITE_DIR" "$dump_name" "$KVS_MANIFEST_NAME" < /dev/null 2> "$STAGING_DIR/tar-stderr"
     if ! kvs_archive_tar_ok "$?" "$STAGING_DIR/tar-stderr"; then
         kvs_error "tar failed"
         return 1

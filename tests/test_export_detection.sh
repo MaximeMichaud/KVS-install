@@ -238,6 +238,61 @@ test_a_search_root_that_is_a_link_is_followed() {
     pass 'a search root that is a link is followed'
 }
 
+# A disk with a bad sector: read() returns the bytes before it, then fails.
+# GNU tar says that the file shrank, completes it with zeros and exits 1 as
+# for a file a live site changed, and the archive was published.
+test_a_file_the_disk_cannot_read_fails_the_archive() {
+    local site="$TEST_DIR/bad-disk" archive="$TEST_DIR/bad-disk.tar" name=$'a: b\\n\303\251.damaged' locale status=0
+
+    command -v cc > /dev/null 2>&1 || { echo 'SKIP: no C compiler to play a disk with a bad sector'; return 0; }
+    cat > "$TEST_DIR/eio.c" <<'C'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+ssize_t read(int fd, void *buffer, size_t count) {
+    static ssize_t (*real_read)(int, void *, size_t);
+    char link[64], path[4096];
+    ssize_t length;
+    off_t offset;
+
+    if (!real_read) real_read = (ssize_t (*)(int, void *, size_t))dlsym(RTLD_NEXT, "read");
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    length = readlink(link, path, sizeof(path) - 1);
+    if (length > 8 && memcmp(path + length - 8, ".damaged", 8) == 0) {
+        offset = lseek(fd, 0, SEEK_CUR);
+        if (offset >= 20500) { errno = EIO; return -1; }
+        if (offset + (off_t)count > 20500) count = 20500 - offset;
+    }
+    return real_read(fd, buffer, count);
+}
+
+/* A cat that splices falls back to read(). */
+ssize_t splice(int in, off_t *in_offset, int out, off_t *out_offset, size_t count, unsigned int flags) {
+    (void)in; (void)in_offset; (void)out; (void)out_offset; (void)count; (void)flags;
+    errno = EINVAL;
+    return -1;
+}
+C
+    cc -shared -fPIC -o "$TEST_DIR/eio.so" "$TEST_DIR/eio.c" -ldl || fail 'the read() of a bad sector does not build'
+    make_site "$site"
+    head -c 100000 /dev/urandom > "$site/contents/videos/$name"
+    for locale in C "$(locale -a 2>/dev/null | sed -n '/^fr_[A-Z]*\.utf-\{0,1\}8$/I{p;q;}')"; do
+        [ -n "$locale" ] || continue
+        status=0
+        LC_ALL=$locale LD_PRELOAD="$TEST_DIR/eio.so" run_export archive -y --no-size -o "$archive" "$site" || status=$?
+        grep -q 'damaged: File shrank by' "$ERR" || fail "tar must take the bad sector for a file that shrank: $(cat "$ERR")"
+        [ "$status" -eq 1 ] || fail "a file completed with zeros must fail the archive, got $status: $(cat "$ERR")"
+        [ ! -e "$archive" ] || fail 'an archive with a file completed with zeros must not be published'
+        grep -q '^ERROR: this server cannot read these files .*\.damaged; ' "$ERR" || fail "the file must be named: $(cat "$ERR")"
+    done
+    pass 'a file the disk cannot read to its end fails the archive'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
@@ -246,3 +301,4 @@ test_double_quoted_values_keep_what_php_keeps
 test_an_exclusion_inside_an_included_path_holds
 test_an_inclusion_below_an_excluded_path_is_not_called_copied
 test_a_search_root_that_is_a_link_is_followed
+test_a_file_the_disk_cannot_read_fails_the_archive
