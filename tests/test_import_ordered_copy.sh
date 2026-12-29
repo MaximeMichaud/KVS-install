@@ -5,7 +5,8 @@
 # fake ssh that runs the old server's side here: the result against
 # rsync -aH, links, hard links and deletions through the rsync pass, a
 # connection lost in a chunk within a run and between runs, files the old
-# server cannot read, and the fallbacks to the rsync alone.
+# server cannot read (in the tar stream too), and the fallbacks to the
+# rsync alone.
 # shellcheck disable=SC2034
 set -uo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -370,6 +371,7 @@ test_read_errors_are_reported() {
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/types.h>
@@ -386,10 +388,17 @@ ssize_t read(int fd, void *buffer, size_t count) {
     length = readlink(link, path, sizeof(path) - 1);
     if (length > 8 && memcmp(path + length - 8, ".damaged", 8) == 0) {
         offset = lseek(fd, 0, SEEK_CUR);
-        if (offset >= 20480) { errno = EIO; return -1; }
-        if (!strstr(path, "abrupt") && offset + (off_t)count > 20480) count = 20480 - offset;
+        if (offset >= 20500) { errno = EIO; return -1; }
+        if (!strstr(path, "abrupt") && offset + (off_t)count > 20500) count = 20500 - offset;
     }
     return real_read(fd, buffer, count);
+}
+
+/* A cat that splices falls back to read(). */
+ssize_t splice(int in, off64_t *in_offset, int out, off64_t *out_offset, size_t count, unsigned int flags) {
+    (void)in; (void)in_offset; (void)out; (void)out_offset; (void)count; (void)flags;
+    errno = EINVAL;
+    return -1;
 }
 C
     cc -shared -fPIC -o "$TEST_DIR/eio.so" "$TEST_DIR/eio.c" -ldl || fail "the read() of a bad sector does not build"
@@ -421,6 +430,25 @@ C
         [ "$(cat "$destination/whole.txt")" = whole ] || fail "the readable files must come"
     done
     pass "a file the old server cannot read to its end is reported, never kept completed with zeros"
+}
+
+# The tar stream of an old server without rsync meets the same disk: a file
+# tar says shrank is one the old server cannot read, or one a live site cut.
+test_tar_stream_reports_read_errors() {
+    local site="$TEST_DIR/damaged" destination="$TEST_DIR/dest-tar" status=0
+
+    [ -f "$TEST_DIR/eio.so" ] || return 0
+    rm -f "$site/a: b/abrupt.damaged"
+    (export FAKE_SSH_PRELOAD="$TEST_DIR/eio.so"; import_remote_files "$site" "$destination" no) > "$TEST_DIR/tar.out" 2>&1 || status=$?
+    grep -q 'plain.damaged: File shrank' "$TEST_DIR/tar.out" || fail "tar must take the bad sector for a file that shrank: $(cat "$TEST_DIR/tar.out")"
+    [ "$status" -eq 1 ] || fail "files completed with zeros must fail the tar stream, got $status: $(cat "$TEST_DIR/tar.out")"
+    [ "$(grep -c '^cat: .*Input/output error' "$TEST_DIR/tar.out")" -eq 2 ] || fail "both unreadable files must be named: $(cat "$TEST_DIR/tar.out")"
+    # The same words of tar for a file that reads well since: a live site.
+    status=0
+    printf 'tar: ./a\\: b/plain.damaged: File shrank by 10 bytes; padding with zeros\ntar: ./gone: File shrank by 10 bytes; padding with zeros\n' > "$TEST_DIR/shrank"
+    import_remote_tar_reread "$TEST_DIR/shrank" "$site" > "$TEST_DIR/tar.out" 2>&1 || status=$?
+    [ "$status" -eq 0 ] || fail "a file cut by a live site must not fail the transfer: $(cat "$TEST_DIR/tar.out")"
+    pass "a tar stream fails on a file the old server cannot read to its end"
 }
 
 test_fallbacks() {
@@ -470,4 +498,5 @@ test_lost_connection_resumes_after_the_last_chunk
 test_next_run_resumes_and_applies_deletions
 test_excluded_names_are_literal
 test_read_errors_are_reported
+test_tar_stream_reports_read_errors
 test_fallbacks

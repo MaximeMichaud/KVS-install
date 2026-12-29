@@ -3763,6 +3763,28 @@ SH
     } | import_ssh "${IMPORT_REMOTE_PREFIX[@]}" sh -s
 }
 
+# import_remote_tar_reread <messages of tar> <site directory>
+# GNU tar completes a file it cannot read to its end with zeros. When the
+# read that met a bad sector returned the bytes before it, tar only says
+# that the file shrank and exits as for a file a live site changed. Reads
+# these files again on the old server: false when one cannot be read.
+import_remote_tar_reread() {
+    local messages="$1" dir="$2" names name
+
+    names=$(LC_ALL=C sed -n 's/^[^:]*: \.\/\(.*\): File shrank by .*$/\1/p' "$messages")
+    [ -n "$names" ] || return 0
+    {
+        printf 'cd %s || exit 1\nstatus=0\n' "$(import_shquote "$dir")"
+        while IFS= read -r name; do
+            printf -v name '%b' "${name//\\:/:}"
+            name=$(import_shquote "./$name")
+            printf '[ ! -e %s ] || cat %s > /dev/null || status=1\n' "$name" "$name"
+        done <<< "$names"
+        # shellcheck disable=SC2016  # The status is the one of the old server's shell.
+        echo 'exit "$status"'
+    } | import_ssh "${IMPORT_REMOTE_PREFIX[@]}" sh -s
+}
+
 #################################################################
 # Ordered copy
 #################################################################
@@ -4403,7 +4425,7 @@ import_remote_files() (
     # The login shell gets only "sh -s". The remote sh interprets status 1
     # while it still knows which tar produced the stream.
     local -a pipe_status=()
-    local remote_tar remote_glob_tar
+    local remote_tar remote_glob_tar messages
     remote_tar="\$site_tar -C $(import_shquote "$dir")"
     remote_glob_tar=$remote_tar
     for pattern in ${tar_excludes[@]+"${tar_excludes[@]}"}; do
@@ -4415,6 +4437,7 @@ import_remote_files() (
     remote_tar="$(import_remote_tar_selection)
     case \"\$version\" in
         *'GNU tar'*)
+            LC_ALL=C; export LC_ALL
             $remote_tar -chf - .
             status=\$?
             [ \"\$status\" != 1 ] || exit 42 ;;
@@ -4429,9 +4452,20 @@ import_remote_files() (
     # Only the GNU warning can use the reserved status on this channel.
     [ \"\$status\" != 42 ] || exit 2
     exit \"\$status\""
-    import_ssh "${IMPORT_REMOTE_PREFIX[@]}" sh -s <<< "$remote_tar" | tar -xf - --no-same-owner --anchored --no-recursion --exclude=. -C "$destination"
+    messages=$(mktemp) || return 1
+    trap 'rm -f -- "$messages"' EXIT
+    # The messages of the old server show as they come and stay for the check
+    # of the files its tar completed with zeros.
+    {
+        import_ssh "${IMPORT_REMOTE_PREFIX[@]}" sh -s <<< "$remote_tar" 2>&1 >&3 3>&- | tee -- "$messages" >&2 3>&-
+        exit "${PIPESTATUS[0]}"
+    } 3>&1 | tar -xf - --no-same-owner --anchored --no-recursion --exclude=. -C "$destination"
     pipe_status=("${PIPESTATUS[@]}")
     if [ "${pipe_status[0]}" -eq 42 ]; then
+        if ! import_remote_tar_reread "$messages" "$dir"; then
+            echo "ERROR: $IMPORT_SSH_TARGET cannot read to their end files its tar completed with zeros (see the messages above); fix them on the old server and run the same command again" >&2
+            return 1
+        fi
         echo "  Some files changed or vanished on the old server during the transfer, as a live site does; the next pass carries what is left." >&2
     elif [ "${pipe_status[0]}" -ne 0 ]; then
         echo "ERROR: the tar stream from $IMPORT_SSH_TARGET ended with status ${pipe_status[0]} (see the messages above): files unreadable by $IMPORT_SSH_TARGET, or the connection broke; fix them on the old server and run the same command again" >&2
