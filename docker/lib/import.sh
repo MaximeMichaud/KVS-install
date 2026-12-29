@@ -1380,8 +1380,10 @@ import_archive_list() {
     case "$command" in
         unzip)
             # The long listing is uniform whatever made the zip; zipinfo's
-            # short format changes with the origin of the archive.
-            LC_ALL=C unzip -l "$file" | awk '
+            # short format changes with the origin of the archive. Outside a
+            # UTF-8 locale unzip spells a non-ASCII name #U00e9: the listing,
+            # the peek and the extraction all name the same locale.
+            LC_ALL=C.UTF-8 unzip -l "$file" | LC_ALL=C awk '
                 /^ *[0-9]+ +[0-9][0-9][0-9-]* +[0-9][0-9]:[0-9][0-9] +/ {
                     size = $1
                     match($0, / +[0-9][0-9][0-9-]* +[0-9][0-9]:[0-9][0-9] +/)
@@ -1600,7 +1602,7 @@ import_archive_extract() {
             # unzip reports an exclusion that matched nothing as a caution;
             # its output only matters when the extraction failed.
             output=$(mktemp) || return 1
-            unzip -q -o "$file" -x '__MACOSX/*' -d "$destination" > "$output" 2>&1 < /dev/null || status=$?
+            LC_ALL=C.UTF-8 unzip -q -o "$file" -x '__MACOSX/*' -d "$destination" > "$output" 2>&1 < /dev/null || status=$?
             if [ "$status" -gt 1 ]; then
                 import_archive_report_failure "$file" "$output"
                 rm -f "$output"
@@ -1704,7 +1706,7 @@ import_archive_peek() {
         status=0
         case "$command" in
             unzip)
-                unzip -p "$file" "${root}admin/include/$member" > "$target" 2> "$errors" < /dev/null || status=$?
+                LC_ALL=C.UTF-8 unzip -p "$file" "${root}admin/include/$member" > "$target" 2> "$errors" < /dev/null || status=$?
                 ;;
             7zz|7z|7za)
                 "$command" e -so -p "$file" "${root}admin/include/$member" > "$target" 2> "$errors" < /dev/null || status=$?

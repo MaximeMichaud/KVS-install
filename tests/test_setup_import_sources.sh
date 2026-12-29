@@ -569,6 +569,43 @@ test_tar_names_outside_ascii_reach_the_site() {
     pass "tar names outside ASCII reach the site, the peek and the dump staging"
 }
 
+# unzip spells a non-ASCII name #U00e9 outside a UTF-8 locale, in its listing
+# and on disk. A server without a locale must still get the stored names, and
+# the listing, the peek and the extraction must agree on them.
+test_zip_names_outside_ascii_reach_the_site() {
+    local layout archive locale result root dump stage destination staging
+
+    layout="$TMP_ROOT/layout-zip-accents"
+    rm -rf "$layout"
+    mkdir -p "$layout/site-vidéos"
+    make_site "$layout/site-vidéos" /home/old/www
+    printf 'poster\n' > "$layout/site-vidéos/contents/été.jpg"
+    make_dump "$layout/données.sql"
+    archive="$TMP_ROOT/zip-accents.zip"
+    (export LC_ALL=C.UTF-8; archive_of "$layout" "$archive")
+    for locale in C C.UTF-8; do
+        (
+            export LC_ALL=$locale
+            import_archive_list "$archive" unzip > "$TMP_ROOT/zip-accents.list"
+            result=$(import_archive_analyze "$TMP_ROOT/zip-accents.list") || fail "$locale: a non-ASCII zip must be accepted"
+            root=$(import_field "$result" 1)
+            dump=$(import_field "$result" 2)
+            [ "$root" = "site-vidéos/" ] || fail "$locale: the zip root must be the stored name, got '$root'"
+            [ "$dump" = "données.sql" ] || fail "$locale: the zip dump must be the stored name, got '$dump'"
+            rm -rf "$TMP_ROOT/zip-accents-peek"
+            import_archive_peek "$archive" unzip "$root" "$TMP_ROOT/zip-accents-peek" || fail "$locale: the peek must find the configuration in the zip"
+            stage="$TMP_ROOT/zip-accents-stage-$locale"
+            destination="$TMP_ROOT/zip-accents-dest-$locale"
+            staging="$TMP_ROOT/zip-accents-staging-$locale"
+            import_archive_extract "$archive" unzip "$stage" || fail "$locale: the zip must extract"
+            result=$(import_archive_settle "$stage" "$root" "$dump" "" "$staging" "$destination") || fail "$locale: a non-ASCII zip must settle"
+            [ "$(cat "$destination/contents/été.jpg")" = poster ] || fail "$locale: a site file must keep its stored name: $(ls "$destination/contents")"
+            [ -f "$staging/données.sql" ] || fail "$locale: the staged dump must keep its name"
+        ) || exit 1
+    done
+    pass "zip member names outside ASCII are read and written as stored in any locale"
+}
+
 test_settle_rejects_linked_import_materials() {
     local layout archive stage destination kind result root dump manifest
 
@@ -3269,6 +3306,7 @@ test_analysis_refuses_what_would_pollute_the_webroot
 test_peek_reads_the_config_before_extraction
 test_extraction_settles_the_site_and_takes_the_dump_out
 test_tar_names_outside_ascii_reach_the_site
+test_zip_names_outside_ascii_reach_the_site
 test_settle_rejects_linked_import_materials
 test_settle_preserves_complete_entry_names
 test_nested_stage_preserves_site_entries
