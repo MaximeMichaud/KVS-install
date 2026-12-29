@@ -54,6 +54,7 @@ make_mocks() {
 #!/bin/bash
 if [ "${1:-}" = "--version" ]; then echo "Docker version 28.0.0, build test"; exit 0; fi
 if [ "${1:-}" = "compose" ] && [ "${2:-}" = "version" ]; then echo "Docker Compose version v2.35.0"; exit 0; fi
+if [ "${CADDY_RUNNING:-}" = yes ] && [[ "$*" == "ps "*"name=^/kvs-caddy$"* ]]; then echo kvs-caddy; exit 0; fi
 # No existing containers or volumes for any project in these fixtures.
 exit 0
 EOF
@@ -289,5 +290,37 @@ make_empty_port_env() {
 }
 run_case empty-port headless '' make_empty_port_env
 echo "ok 10 - a saved host port the setup cannot check is refused with its name"
+
+# 11. Multi-site mode does not take ZeroSSL. The refusal came after the
+# transfer of an import and the build of the images, with the new provider
+# already saved in .env.
+make_multi_env() {
+    make_installed_env "$1"
+    sed -i -e 's/^SSL_PROVIDER=.*/SSL_PROVIDER=letsencrypt/' -e '/^MODE=/d' "$1"
+    printf 'MODE=multi\n' >> "$1"
+}
+REFUSED='Multi-site mode does not support selecting ZeroSSL explicitly'
+RUN_ENV=(SSL_CHOICE=2)
+run_case multi-zerossl headless '' make_multi_env
+assert_env "$ENV_FILE" SSL_PROVIDER letsencrypt
+RUN_ENV=(SSL_CHOICE=2 MODE_CHOICE=2)
+run_case to-multi-zerossl headless '' make_installed_env
+assert_env "$ENV_FILE" SSL_PROVIDER selfsigned
+RUN_ENV=(SSL_CHOICE=2 MODE_CHOICE=1)
+REFUSED=''
+run_case to-single-zerossl headless '' make_multi_env
+assert_env "$ENV_FILE" SSL_PROVIDER zerossl
+RUN_ENV=()
+echo "ok 11 - ZeroSSL is refused for a multi-site run before it is saved"
+
+# 12. Leaving multi-site mode while the shared Caddy runs was refused as late.
+RUN_ENV=(MODE_CHOICE=1 CADDY_RUNNING=yes)
+REFUSED='Stop the shared Caddy proxy before switching to single-site mode'
+run_case leave-multi headless '' make_multi_env
+assert_env "$ENV_FILE" MODE multi
+RUN_ENV=(CADDY_RUNNING=yes) REFUSED=''
+run_case stay-multi headless '' make_multi_env
+RUN_ENV=()
+echo "ok 12 - leaving multi-site mode with Caddy running is refused before the build"
 
 echo "PASS: setup keeps saved prefix, SSL and cache choices and still names a fresh install"

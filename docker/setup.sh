@@ -5299,6 +5299,13 @@ fi
 
 case $SSL_CHOICE in
     2)
+        # Known already, unless the mode question below chooses multi-site.
+        # --dev settles the provider itself, once the images are built.
+        if [[ "${MODE_CHOICE:-${MODE:-}}" =~ ^(2|multi)$ ]] && [ "${DEV_SSL_INTELLIGENT:-false}" != true ]; then
+            echo -e "${RED}ERROR: Multi-site mode does not support selecting ZeroSSL explicitly${NC}"
+            echo "Use Let's Encrypt, or self-signed certificates for local testing."
+            exit 1
+        fi
         SSL_PROVIDER="zerossl"
         set_env_value SSL_PROVIDER "zerossl" || exit 1
         echo -e "${GREEN}Selected ZeroSSL${NC}"
@@ -6351,6 +6358,19 @@ case ${MODE_CHOICE:-$MODE} in
 esac
 COMPOSE_FILE=$(compose_files_for "$MODE")
 export MODE COMPOSE_FILE
+# configure_mode refuses both of these too, but only once an import is
+# transferred and the images are built.
+if [ "$MODE" = multi ] && [ "$SSL_PROVIDER" = zerossl ] && [ "${DEV_SSL_INTELLIGENT:-false}" != true ]; then
+    echo -e "${RED}ERROR: Multi-site mode does not support selecting ZeroSSL explicitly${NC}"
+    echo "Use Let's Encrypt, or self-signed certificates for local testing."
+    exit 1
+fi
+if [ "$PREVIOUS_MODE" = multi ] && [ "$MODE" = single ] &&
+    docker ps --filter "name=^/kvs-caddy$" --format '{{.Names}}' 2>/dev/null | grep -Fx kvs-caddy >/dev/null; then
+    echo -e "${RED}ERROR: Stop the shared Caddy proxy before switching to single-site mode${NC}"
+    echo "Run: ./multi-site/site-manager.sh caddy-stop"
+    exit 1
+fi
 check_cloudflare_configuration || exit 1
 if [ "$MODE" = multi ]; then
     require_multi_compose_version || exit 1
