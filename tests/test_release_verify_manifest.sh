@@ -90,7 +90,8 @@ route() {
     printf '%s\t%s\t%s\t%s%s\n' "$1" "$2" "${3:--}" "${4:--}" "${5:+$'\t'$5}" >> "$TEST_DIR/routes"
 }
 
-# A release of the list, as the API describes it, with the assets named.
+# A release of the list, as the API describes it, with the assets named, and
+# the time PUBLISHED says it was published, when that matters.
 release_json() {
     local tag=$1 draft=$2 prerelease=$3 asset assets=''
     shift 3
@@ -98,8 +99,8 @@ release_json() {
         [ -n "$asset" ] || continue
         assets+="${assets:+,}{\"name\":\"$asset\"}"
     done
-    printf '{"tag_name":"%s","draft":%s,"prerelease":%s,"html_url":"https://github.com/%s/releases/tag/%s","assets":[%s]}' \
-        "$tag" "$draft" "$prerelease" "$REPOSITORY" "$tag" "$assets"
+    printf '{"tag_name":"%s","draft":%s,"prerelease":%s,"published_at":"%s","html_url":"https://github.com/%s/releases/tag/%s","assets":[%s]}' \
+        "$tag" "$draft" "$prerelease" "${PUBLISHED:-}" "$REPOSITORY" "$tag" "$assets"
 }
 
 # The list of releases, one page of up to 100.
@@ -313,6 +314,35 @@ refused "a manifest on a release of no stable version" "no stable release carrie
 grep -Fq 'GitHub marks v26.10.0 (' "$TEST_DIR/out.log" ||
     fail "the release marked latest is not named: $(cat "$TEST_DIR/out.log")"
 echo "PASS: a manifest that misses the newest stack release is refused"
+
+# A patch of an earlier month can come out after a newer version, when its
+# failed run is started again for instance. Its manifest lists both, and it
+# is the latest release. Marking the higher version as the latest one, as its
+# number suggests, serves a manifest that lacks the patch.
+late_patch() {
+    : > "$TEST_DIR/routes"
+    manifest "$KEY1" "$@"
+    route /download/manifest.json 200 "$TEST_DIR/files/manifest.json"
+    route /download/manifest.json.sig 200 "$TEST_DIR/files/manifest.json.sig"
+    releases_page 1 late.json \
+        "$(PUBLISHED=2027-01-09T10:00:00Z release_json 26.12.1 false false manifest.json)" \
+        "$(PUBLISHED=2027-01-05T10:00:00Z release_json 27.1.0 false false manifest.json)" \
+        "$(PUBLISHED=2026-12-27T10:00:00Z release_json 26.12.0 false false manifest.json)"
+}
+late_patch 27.1.0 26.12.1 26.12.0
+latest 26.12.1
+accepted "the manifest of a patch published after a newer version"
+late_patch 27.1.0 26.12.0
+latest 27.1.0
+refused "a newer version marked latest after a later patch" "does not list 26.12.1, a stack release"
+grep -Fq 'Mark 26.12.1 as the latest release again' "$TEST_DIR/out.log" ||
+    fail "the release whose manifest lists them all is not named: $(cat "$TEST_DIR/out.log")"
+late_patch 26.12.0
+latest 26.12.0
+refused "the oldest version marked latest" "does not list 27.1.0, the newest stack release"
+grep -Fq 'Mark 26.12.1 as the latest release again' "$TEST_DIR/out.log" ||
+    fail "the release published last is not named: $(cat "$TEST_DIR/out.log")"
+echo "PASS: a manifest that misses a patch published after a newer version is refused"
 
 # The newest stack release lost its manifest.json, deleted by hand: it is
 # still a stack release by its other assets. Neither the 404 it now answers,

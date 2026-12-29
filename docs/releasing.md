@@ -60,12 +60,12 @@ commit. It has six stages.
 6. **publish** runs in the `release` environment too, and waits for a second
    approval. It downloads the manifest of the latest stable release
    and checks its signature with the keys `kvsctl` embeds, and that it lists
-   the newest stack release, which the GitHub API names: the newest
-   published stable release that carries the assets of this workflow. Only
-   when there is none is a missing manifest the first release. It builds the
-   bundle, whose compose override pins every image by digest. It reads every
-   image back from its registry without credentials, as a server with none
-   would, and stops when a digest differs from the one the build reported or
+   every stack release the GitHub API names: the published stable releases
+   that carry the assets of this workflow. Only when there is none is a
+   missing manifest the first release. It builds the bundle, whose compose
+   override pins every image by digest. It reads every image back from its
+   registry without credentials, as a server with none would, and stops when
+   a digest differs from the one the build reported or
    `docker/images.lock` holds. It signs the new manifest, which is the
    previous one with this release added, and checks that every signature of
    it matches a key of `ReleasePublicKey` in the tagged commit. Then the
@@ -462,16 +462,21 @@ gh release edit 26.11.0 --latest
 ```
 
 Then re-run the failed job. The same applies when an edit marked an older
-stack release as the latest one. GitHub never marks a pre-release as the
-latest one: when the newest stack release was turned into a pre-release by
-hand, the message says so, and the same edit unticks "Set as a pre-release":
+stack release as the latest one. The message names the release to mark. It
+is the newest one, unless a patch of an earlier month was published after it,
+such as 26.12.1 after 27.1.0: only the manifest of 26.12.1 lists both, so
+26.12.1 stays the latest release until the next one.
+
+GitHub never marks a pre-release as the latest one: when that release was
+turned into a pre-release by hand, the message says so, and the same edit
+unticks "Set as a pre-release":
 
 ```sh
 gh release edit 26.11.0 --prerelease=false --latest
 ```
 
 Never delete or replace an asset of a stack release either. The next release
-extends the `manifest.json` of the newest stack release, so when that file is
+extends the `manifest.json` of the one published last, so when that file is
 gone the publish job stops and names the release, rather than build on an
 older manifest that lacks it. Upload the same file again, from a copy
 downloaded before, once `kvsctl-release verify` accepts it (see [Checking a
@@ -576,7 +581,7 @@ so a failed run is fixed and run again.
   - "manifest.json answered 404, but 26.10.0 is a stack release", or "the
     manifest of the latest release does not list 26.10.0": GitHub marks
     another release as the latest one, and the message names it. Mark the
-    newest stack release as the latest one again, clearing its pre-release
+    release it asks for as the latest one again, clearing its pre-release
     flag first when the message says it has one ([Only stack
     releases](#only-stack-releases)), and re-run the failed job.
   - "26.10.0, the newest stack release, carries no manifest.json any more":
@@ -800,13 +805,14 @@ to update. The way out is a smaller manifest, never a higher limit in
 The publish job warns from 6 MiB on, about 27 releases before the limit,
 with the number of releases that still fit, and refuses to sign a manifest
 larger than 8 MiB. Before that, the oldest releases have to leave the
-manifest, which `kvsctl-release` cannot do yet. Such a change has to keep
-every release that a kept release names in `MIN_FROM`, since older
-installations upgrade to it first, and, for each MariaDB series, the newest
-release that publishes it together with a newer one, which is how `kvsctl`
-moves a stack off a series the latest release no longer publishes. Writing the
-manifest without indentation buys time: it makes it a third smaller, and
-every `kvsctl` reads it.
+manifest, which `kvsctl-release` cannot do yet, and which
+`verify-manifest.sh` refuses, since it wants every stack release listed. Such
+a change has to keep every release that a kept release names in `MIN_FROM`,
+since older installations upgrade to it first, and, for each MariaDB series,
+the newest release that publishes it together with a newer one, which is how
+`kvsctl` moves a stack off a series the latest release no longer publishes.
+Writing the manifest without indentation buys time: it makes it a third
+smaller, and every `kvsctl` reads it.
 
 ## The weekly lock check
 
