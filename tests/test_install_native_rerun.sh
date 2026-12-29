@@ -219,11 +219,65 @@ replaced_nginx_files_are_kept() {
   [[ -f "$KVS_NGINX_DIR/globals/kvs.conf" ]] || fail "the KVS rewrites are gone"
 }
 
+# acme.sh refuses to issue when the domain went behind a proxy, a limit is
+# reached or port 80 is closed. The certificate the site had, still valid,
+# was then replaced by a self-signed one that browsers refuse.
+valid_certificate_survives_a_failed_issue() {
+  local ssl_dir name
+  DOMAIN=example.com URL=example.com SSL_PROVIDER=letsencrypt EMAIL=admin@example.com
+  KVS_NGINX_DIR="$case_dir/nginx"
+  ssl_dir="$KVS_NGINX_DIR/ssl/$DOMAIN"
+  mkdir -p "$ssl_dir"
+  cd "$case_dir" || fail "no case directory"
+  cat >acme.sh <<'ACME'
+#!/bin/sh
+[ "$1" != --issue ]
+ACME
+  chmod +x acme.sh
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 5 -subj "/CN=Test CA" \
+    -keyout ca.key -out ca.crt 2>/dev/null || fail "no test authority"
+  # certificate <host> <days>: signed by the test authority.
+  certificate() {
+    printf 'subjectAltName=DNS:%s\n' "$1" >site.ext
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$1" \
+      -keyout "$ssl_dir/key.pem" -out site.csr 2>/dev/null || fail "no test request"
+    openssl x509 -req -in site.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days "$2" \
+      -extfile site.ext -out "$ssl_dir/cert.pem" 2>/dev/null || fail "no test certificate"
+    cat "$ssl_dir/cert.pem" "$ssl_dir/key.pem" >before
+  }
+  # issue <expected mode> <kept|replaced> <case>
+  issue() {
+    CERTIFICATE_MODE=""
+    issue_site_certificate "$case_dir/acme.sh" --issue -d "$DOMAIN" >log 2>&1 || fail "$3: the step failed: $(cat log)"
+    if cat "$ssl_dir/cert.pem" "$ssl_dir/key.pem" | cmp -s - before; then name=kept; else name=replaced; fi
+    [[ "$name $CERTIFICATE_MODE" == "$2 $1" ]] || fail "$3: certificate $name, mode $CERTIFICATE_MODE"
+  }
+
+  certificate example.com 5
+  SSL_CERT_FILE="$case_dir/ca.crt" issue public kept "a certificate the system trusts"
+  grep -q 'keeps the one it had' log || fail "the output does not say the certificate is kept"
+  ! grep -q 'self-signed' log || fail "the output speaks of a self-signed certificate"
+  issue private kept "a certificate of a private authority"
+  mariadb() { case "$*" in *COALESCE*) echo 0 ;; *) cat >sql ;; esac; }
+  configure_kvs_servers_tls >/dev/null 2>&1 || fail "the storage step refused the kept certificate"
+  grep -q 'streaming_skip_ssl_check = 1' sql || fail "the storage check trusts a private authority"
+
+  certificate other.example.net 5
+  issue selfsigned replaced "a certificate for another host"
+  certificate example.com 5
+  openssl ecparam -name prime256v1 -genkey -noout -out "$ssl_dir/key.pem"
+  issue selfsigned replaced "a key of another certificate"
+  # The self-signed one of that run is made again by the next.
+  cat "$ssl_dir/cert.pem" "$ssl_dir/key.pem" >before
+  issue selfsigned replaced "a self-signed certificate"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
 run_case "a live site stays enabled through the run" live_site_stays_enabled_through_the_run
 run_case "the nginx files a run replaces are kept" replaced_nginx_files_are_kept
+run_case "a valid certificate survives a failed issue" valid_certificate_survives_a_failed_issue
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

@@ -2431,16 +2431,41 @@ check_acme_certificate() {
     fi
 }
 
+# Prints what the pair already in place is worth when no new certificate
+# comes: "public" when this system trusts it for the site, "private" for one
+# another authority signed (a Cloudflare origin certificate). Fails when
+# there is none, it is self-signed, expired or for another host, or the key
+# is not its own.
+usable_site_certificate() {
+    local ssl_dir="$1" host="${URL:-$DOMAIN}" key_pub cert_pub names
+    [[ -s "$ssl_dir/cert.pem" && -s "$ssl_dir/key.pem" ]] || return 1
+    openssl x509 -in "$ssl_dir/cert.pem" -noout -checkend 0 >/dev/null 2>&1 || return 1
+    openssl x509 -in "$ssl_dir/cert.pem" -noout -checkhost "$host" 2>/dev/null | grep -q 'does match' || return 1
+    names=$(openssl x509 -in "$ssl_dir/cert.pem" -noout -subject -issuer) || return 1
+    names=${names//subject=/}
+    [[ "${names%%$'\n'*}" != "${names#*issuer=}" ]] || return 1
+    key_pub=$(openssl pkey -in "$ssl_dir/key.pem" -passin pass: -pubout 2>/dev/null) &&
+        cert_pub=$(openssl x509 -in "$ssl_dir/cert.pem" -pubkey -noout) &&
+        [[ -n "$key_pub" && "$key_pub" == "$cert_pub" ]] || return 1
+    if openssl verify -untrusted "$ssl_dir/cert.pem" "$ssl_dir/cert.pem" >/dev/null 2>&1; then
+        echo public
+    else
+        echo private
+    fi
+}
+
 # The certificate the site serves once install_acme.sh has run: "public" when
 # the CA issued it and acme.sh installed it, "selfsigned" otherwise, asked for
-# or fallen back to. configure_kvs_servers_tls sets the storage servers' TLS
-# check from it, not from the SSL_PROVIDER that was asked for.
+# or fallen back to, or what usable_site_certificate says of the one kept
+# because no new one came. configure_kvs_servers_tls sets the storage servers'
+# TLS check from it, not from the SSL_PROVIDER that was asked for.
 CERTIFICATE_MODE=""
 
 # Issues the certificate with acme.sh (given as the first argument, the issue
-# options after it) and installs it, or falls back to a self-signed one and
-# says so loudly: the site then works over HTTPS only for clients that accept
-# any certificate. acme.sh's own cron installs a certificate only at a
+# options after it) and installs it. When that fails, a certificate already in
+# place that browsers accept stays; otherwise it falls back to a self-signed
+# one and says so loudly: the site then works over HTTPS only for clients that
+# accept any certificate. acme.sh's own cron installs a certificate only at a
 # renewal, and only once an --install-cert has recorded where it goes, so
 # the warning gives the commands to run, one after the other.
 issue_site_certificate() {
@@ -2499,12 +2524,22 @@ issue_site_certificate() {
         fi
     fi
 
-    generate_selfsigned_cert || return $?
-    CERTIFICATE_MODE=selfsigned
+    if CERTIFICATE_MODE=$(usable_site_certificate "$ssl_dir"); then
+        kept=$(openssl x509 -in "$ssl_dir/cert.pem" -noout -enddate)
+    else
+        kept=""
+        generate_selfsigned_cert || return $?
+        CERTIFICATE_MODE=selfsigned
+    fi
     {
-      echo "${red}WARNING: no ${SSL_PROVIDER} certificate for ${DOMAIN}: the site now uses a self-signed${normal}"
-      echo "${red}certificate, which browsers refuse. The commands below put the real one in place;${normal}"
-      echo "${red}acme.sh's own cron may not do it before a renewal, if ever.${normal}"
+      if [[ -n "$kept" ]]; then
+        echo "${red}WARNING: no new ${SSL_PROVIDER} certificate for ${DOMAIN}: the site keeps the one it had,${normal}"
+        echo "${red}valid until ${kept#*=}. The commands below put a new one in place.${normal}"
+      else
+        echo "${red}WARNING: no ${SSL_PROVIDER} certificate for ${DOMAIN}: the site now uses a self-signed${normal}"
+        echo "${red}certificate, which browsers refuse. The commands below put the real one in place;${normal}"
+        echo "${red}acme.sh's own cron may not do it before a renewal, if ever.${normal}"
+      fi
       echo "Check that the domain points at this server and that port 80 is reachable, then run these commands one after the other:"
       # ZeroSSL issues nothing to an account without an email.
       if [[ "$SSL_PROVIDER" == "zerossl" && -z "${EMAIL:-}" ]]; then
@@ -2516,7 +2551,8 @@ issue_site_certificate() {
         echo "ZeroSSL needs an email for the account: put yours in place of <your email>."
       fi
       echo "The --issue command exits with status 2 when the certificate is already issued and still valid: run the --install-cert command all the same."
-      echo "Local KVS storage servers skip the TLS check until then. Turn it back on for those servers in the KVS admin panel once the certificate is in place."
+      [[ "$CERTIFICATE_MODE" == public ]] ||
+        echo "Local KVS storage servers skip the TLS check until then. Turn it back on for those servers in the KVS admin panel once the certificate is in place."
     } >&2
 }
 
@@ -2982,7 +3018,7 @@ EOSQL
 }
 
 # After the certificate step: the storage servers verify TLS only when the
-# site serves the certificate the CA issued, not the self-signed one it was
+# site serves a certificate this system trusts, not the self-signed one it was
 # asked for or fell back to.
 configure_kvs_servers_tls() {
   local db="${1:-$DOMAIN}"
@@ -2990,7 +3026,7 @@ configure_kvs_servers_tls() {
 
   case "${CERTIFICATE_MODE:-}" in
     public) ssl_skip=0 ;;
-    selfsigned) ssl_skip=1 ;;
+    selfsigned|private) ssl_skip=1 ;;
     *)
       echo "ERROR: the storage TLS check follows the certificate step, which has not run" >&2
       return 1
@@ -2998,7 +3034,7 @@ configure_kvs_servers_tls() {
   esac
   prefix=$(kvs_tables_prefix) || return 1
   set_kvs_local_storage_tls "$db" "$prefix" "$ssl_skip" || return $?
-  echo "Local KVS storage servers: TLS verification $([ "$ssl_skip" -eq 1 ] && echo "left off for the self-signed certificate" || echo "enabled")"
+  echo "Local KVS storage servers: TLS verification $([ "$ssl_skip" -eq 1 ] && echo "left off for the ${CERTIFICATE_MODE/selfsigned/self-signed} certificate" || echo "enabled")"
 }
 
 function install_ioncube() {
