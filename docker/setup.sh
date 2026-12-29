@@ -2124,6 +2124,17 @@ validate_dns_settings() {
 }
 validate_dns_settings || exit 1
 
+# A numbered choice given beforehand and not offered by its menu would fall
+# through to a default there, such as Let's Encrypt for SSL_CHOICE=selfsigned:
+# refused here too. DB_CHOICE and MODE_CHOICE have their own checks.
+for numbered_choice in PREFIX_CHOICE:3 SSL_CHOICE:3 IONCUBE_CHOICE:2 CACHE_CHOICE:2 GEOIP_CHOICE:2 MANTICORE_CHOICE:2; do
+    choice_name=${numbered_choice%:*}
+    if [ -n "${!choice_name:-}" ] && [[ ! "${!choice_name}" =~ ^[1-${numbered_choice#*:}]$ ]]; then
+        echo -e "${RED}ERROR: ${choice_name}=${!choice_name} is not a choice from 1 to ${numbered_choice#*:}${NC}" >&2
+        exit 1
+    fi
+done
+
 # Import of an existing site: one source at a time (lib/import.sh).
 # Interactive runs choose in the questionnaire; headless runs set the
 # variables.

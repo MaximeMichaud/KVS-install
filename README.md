@@ -321,6 +321,8 @@ MODE_CHOICE=1 \
 | `KVS_PHP_VERSION` | `8.1`-`8.4` | detected | PHP runtime override; encoded archives use the recommended default unless explicitly overridden, with a compatibility warning. KVS 6.2.0 and older needs PHP 7.4, which the Docker installation does not build: `setup.sh` stops on such an archive unless this names a release for its unencoded files. A re-run of `setup.sh` on a site in place keeps the series an earlier run selected and saved in `.env` (`PHP_VERSION` with the `PHP_FPM_BASE` of that series) unless this is set or, for unencoded files, the prompt names another; for encoded files a newer recommended series still replaces it |
 | `KVS_INSTALL_BRANCH` | branch | `main` | Branch of this repository installed into `/opt/kvs`, to try a change before it is merged (run the `kvs-install.sh` of that branch); works outside headless mode too. The standalone installation takes its nginx files from that branch too when `kvs-install.sh` runs alone, and from the checkout next to it when it runs from one |
 
+`docker/setup.sh` stops on a `*_CHOICE` outside its values; none falls back to a default.
+
 #### Standalone Headless (Legacy)
 
 ```bash

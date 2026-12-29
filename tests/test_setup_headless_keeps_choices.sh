@@ -85,7 +85,10 @@ make_installed_env() {
 # the lock let the run reach the cache selection; it then stops at the first
 # runtime helper the fixture does not provide (or, interactively, at the
 # email question once the answers run out), after the prefix and SSL
-# selections have run. The timeout guards against a future hang.
+# selections have run. The timeout guards against a future hang. RUN_ENV adds
+# variables to the run; with REFUSED set, the run must stop with that message.
+RUN_ENV=()
+REFUSED=''
 run_case() {
     local name="$1" mode="$2" answers="$3" prepare="$4" status
     CASE=$name
@@ -119,12 +122,18 @@ run_case() {
         PATH="$CASE_DIR/bin:/usr/bin:/bin" \
         PREFLIGHT_BYPASS=y \
         GEOIP_CHOICE=2 \
-        "${headless[@]}" \
+        "${headless[@]}" "${RUN_ENV[@]}" \
         "$CASE_DIR/setup.sh" > "$CASE_DIR/output.log" 2>&1
     status=$?
     set -e
     [ "$status" -ne 124 ] || fail "${name}: setup hung (timeout) instead of running the selections"
     ENV_FILE="$WORK_DIR/.env"
+    if [ -n "$REFUSED" ]; then
+        [ "$status" -eq 1 ] || fail "${name}: status ${status} instead of a refusal"
+        grep -Fq "$REFUSED" "$CASE_DIR/output.log" ||
+            fail "${name}: expected '${REFUSED}', got: $(tail -n 4 "$CASE_DIR/output.log")"
+        return 0
+    fi
     # The run must reach past the SSL selection, or the .env checks are vacuous.
     grep -Fq "SSL Certificate Provider" "$CASE_DIR/output.log" ||
         fail "${name}: setup did not reach the SSL selection: $(tail -n 3 "$CASE_DIR/output.log")"
@@ -229,5 +238,18 @@ assert_env "$ENV_FILE" SITE_PREFIX kvs
 assert_env "$ENV_FILE" SSL_PROVIDER selfsigned
 grep -Fqx '# Edited by hand' "$ENV_FILE" || fail "${CASE}: the last line of .env was changed"
 echo "ok 7 - a re-run accepts a .env without its final newline"
+
+# 8. A choice given in the environment that the menus do not offer fell through
+# to their default: SSL_CHOICE=selfsigned moved a self-signed site to Let's
+# Encrypt and MANTICORE_CHOICE=yes switched the search off.
+for bad in PREFIX_CHOICE=kvs SSL_CHOICE=selfsigned SSL_CHOICE=4 IONCUBE_CHOICE=no \
+    CACHE_CHOICE=memcached GEOIP_CHOICE=no MANTICORE_CHOICE=yes; do
+    RUN_ENV=("$bad") REFUSED="ERROR: $bad is not a choice from 1 to "
+    run_case "unknown-${bad/=/-}" headless '' make_installed_env
+    make_installed_env "$TMP_ROOT/before.env"
+    cmp -s "$ENV_FILE" "$TMP_ROOT/before.env" || fail "${CASE}: a refused choice changed .env"
+done
+RUN_ENV=() REFUSED=''
+echo "ok 8 - a choice the menus do not offer is refused before .env changes"
 
 echo "PASS: setup keeps saved prefix, SSL and cache choices and still names a fresh install"
