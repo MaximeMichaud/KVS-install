@@ -1043,7 +1043,9 @@ imported from an older server keeps; the writes of the site then wait until
 the dump ends, and the backup says so. A table emptied or rebuilt while the
 dump reads the database (error 1412) starts the dump again, up to three
 dumps in all. A dump that arrives without its last line, `-- Dump completed`,
-is refused as incomplete: no archive is kept and the older ones stay. While
+is refused as incomplete: no archive is kept and the older ones stay. What
+a backup cut short by a power cut or a kill left, a
+`backup-....tar.part`, is removed when the next one starts. While
 the dump streams, the backup stops and removes its partial file before the
 free space of its filesystem falls below the larger of 1 GiB and
 2 % of its size: the running database may live there too. An archive

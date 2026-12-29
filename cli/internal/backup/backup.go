@@ -330,6 +330,17 @@ func Create(ctx context.Context, dir, version, mariadbContainer, envPath, stateP
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	// Only a backup that succeeds is followed by a prune, so what an
+	// interrupted one left goes first: its room may be the room missing.
+	partials, err := removePartials(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range partials {
+		if report != nil {
+			report(fmt.Sprintf("removed %s, left by an interrupted backup", filepath.Base(path)))
+		}
+	}
 	sequence, err := nextSequence(dir)
 	if err != nil {
 		return nil, err
@@ -1402,12 +1413,20 @@ func Prune(dir string, keep int, keepPaths ...string) (removed []string, err err
 		}
 		removed = append(removed, b.Path)
 	}
+	partials, err := removePartials(dir)
+	return append(removed, partials...), err
+}
+
+// removePartials removes the partial archives that interrupted runs left in
+// dir, and returns their paths. The caller holds the lock of the
+// installation, so none of them is still being written.
+func removePartials(dir string) (removed []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return removed, nil
+		return nil, nil
 	}
 	if err != nil {
-		return removed, err
+		return nil, err
 	}
 	for _, e := range entries {
 		archive, partial := strings.CutSuffix(e.Name(), ".part")

@@ -412,6 +412,52 @@ func TestCreateRefusesADumpWithoutItsEnd(t *testing.T) {
 	}
 }
 
+// A backup cut short by a power cut or a kill leaves its partial archive.
+// The next one removes it before it needs the room: every later backup
+// would otherwise stop at the floor of the filesystem, and only a backup
+// that succeeds prunes.
+func TestCreateFreesTheRoomOfAnInterruptedBackup(t *testing.T) {
+	setVar(t, &spaceCheckEvery, 1<<20)
+	dir := t.TempDir()
+	older := createSQL(t, dir, "SELECT 1;\n")
+	stale := filepath.Join(dir, "backup-0.2.0-20260501-101010.tar.part")
+	if err := os.WriteFile(stale, make([]byte, 8<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The filesystem has 10 MiB above its floor of 1 GiB, and the partial
+	// archives take their size from it.
+	setVar(t, &measureSpace, func(string) (diskspace.Space, error) {
+		var used int64
+		parts, _ := filepath.Glob(filepath.Join(dir, "*.part"))
+		for _, p := range parts {
+			if info, err := os.Stat(p); err == nil {
+				used += info.Size()
+			}
+		}
+		return diskspace.Space{Avail: 1<<30 + 10<<20 - used, Size: 10 << 30}, nil
+	})
+	dump := newRandomDump()
+	stubServer(t, &server{dump: func(ctx context.Context, script string, stdout io.Writer) error {
+		for written := 0; written < 5<<20; written += 64 << 10 {
+			if _, err := stdout.Write(dump.next()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}})
+	var reports []string
+	result, err := Create(context.Background(), dir, "0.2.0", "kvs-mariadb", writeEnv(t, dir), "", func(msg string) { reports = append(reports, msg) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "backup-*")); !slices.Equal(left, []string{older, result.Path}) {
+		t.Errorf("the directory holds %v, want %s and %s", left, older, result.Path)
+	}
+	if want := "removed backup-0.2.0-20260501-101010.tar.part, left by an interrupted backup"; !slices.Contains(reports, want) {
+		t.Errorf("reports %q, want %q", reports, want)
+	}
+}
+
 // A dump that would take the filesystem below its floor stops, its partial
 // archive goes, and the error says why: the database may share that disk.
 func TestCreateStopsBeforeTheDiskFills(t *testing.T) {
