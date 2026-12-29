@@ -2935,11 +2935,46 @@ kvs_require_dump_tool() {
 # Output
 #################################################################
 
+# JSON text is UTF-8, while a file name is any bytes: a directory named in
+# Latin-1 made the whole report unreadable. Each byte outside a valid
+# sequence becomes U+FFFD, as decoders show it. Runs in a subshell, which
+# keeps the byte locale to itself.
+kvs_valid_utf8() {
+    local LC_ALL=C
+    local rest="$1" plain length
+    local tail=$'[\x80-\xbf]'
+    local two=$'^[\xc2-\xdf]'"$tail"
+    local three=$'^(\xe0[\xa0-\xbf]|[\xe1-\xec\xee\xef]'"$tail"$'|\xed[\x80-\x9f])'"$tail"
+    local four=$'^(\xf0[\x90-\xbf]|[\xf1-\xf3]'"$tail"$'|\xf4[\x80-\x8f])'"$tail$tail"
+
+    while [ -n "$rest" ]; do
+        plain=${rest%%[$'\x80'-$'\xff']*}
+        printf '%s' "$plain"
+        rest=${rest:${#plain}}
+        [ -n "$rest" ] || break
+        length=0
+        if [[ $rest =~ $two ]]; then length=2
+        elif [[ $rest =~ $three ]]; then length=3
+        elif [[ $rest =~ $four ]]; then length=4
+        fi
+        if [ "$length" -gt 0 ]; then
+            printf '%s' "${rest:0:length}"
+            rest=${rest:length}
+        else
+            printf '\357\277\275'
+            rest=${rest:1}
+        fi
+    done
+}
+
 # JSON is optional and uses Bash builtins, so this standalone exporter can
 # still run on old servers without Python, PHP or jq.
 kvs_json_string() {
     local value="${1-}" character escaped i=1
 
+    # The dot keeps the line breaks a command substitution would strip.
+    value=$(kvs_valid_utf8 "$value"; printf .)
+    value=${value%.}
     value=${value//\\/\\\\}
     value=${value//\"/\\\"}
     while [ "$i" -lt 32 ]; do

@@ -4722,6 +4722,30 @@ test_json_storage_is_explicit_and_paths_round_trip() {
     pass "JSON preserves LF paths and distinguishes skipped, timed out and failed storage inspection"
 }
 
+test_json_detect_stays_utf8_with_a_latin1_directory() {
+    local site="$TMP_ROOT/latin1-site"
+    local out="$TMP_ROOT/latin1.json"
+    local err="$TMP_ROOT/latin1.err"
+    local locale
+
+    make_site "$site"
+    mkdir "$site/$(printf 'vid\351os')" "$site/$(printf 'caf\303\251')"
+    for locale in C C.UTF-8; do
+        LC_ALL=$locale run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" detect --json "$site" ||
+            fail "detect --json must succeed in $locale: $(cat "$err")"
+        python3 -I - "$out" <<'PY' || fail "the JSON report is not valid UTF-8 in $locale"
+import json
+import sys
+
+with open(sys.argv[1], encoding='utf-8') as report:
+    paths = [entry['path'] for entry in json.load(report)['storage']['entries']]
+assert 'caf\u00e9' in paths, paths
+assert 'vid\ufffdos' in paths, paths
+PY
+    done
+    pass "the JSON report stays UTF-8 with a Latin-1 directory"
+}
+
 test_compression_levels_reach_zstd_and_preserve_payload() {
     local site="$TMP_ROOT/compression-levels" out="$TMP_ROOT/compression-levels.out" err="$TMP_ROOT/compression-levels.err"
     local level status argument
@@ -4836,6 +4860,7 @@ test_database_probe_rejects_malformed_numbers
 test_json_detect_reports_typed_catalogue_and_estimates
 test_json_detect_distinguishes_missing_tables_and_sql_failures
 test_json_storage_is_explicit_and_paths_round_trip
+test_json_detect_stays_utf8_with_a_latin1_directory
 test_compression_levels_reach_zstd_and_preserve_payload
 
 echo "All $TESTS_RUN export tests passed."
