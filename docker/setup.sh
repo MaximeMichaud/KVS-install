@@ -5086,6 +5086,15 @@ elif ! validate_domain "$DOMAIN"; then
     exit 1
 fi
 
+# site-manager.sh refuses to add a site on the domain of the primary one. The
+# reverse stops here, before any file is copied and before .env records the
+# domain: both would share /var/www/<domain>, each with a database of its own.
+if [ -d "multi-site/sites/$DOMAIN" ]; then
+    echo -e "${RED}ERROR: $DOMAIN is a site added with multi-site/site-manager.sh, in $PWD/multi-site/sites/$DOMAIN${NC}" >&2
+    echo "The primary site needs another domain, or remove that site first: ./multi-site/site-manager.sh remove $DOMAIN" >&2
+    exit 1
+fi
+
 # A pass of the site files alone ends here, before anything below writes
 # the domain to .env, picks images, stops containers or deletes a volume.
 if [ "$IMPORT_FILES_ONLY" = yes ]; then

@@ -335,4 +335,23 @@ assert_env "$ENV_FILE" SSL_PROVIDER self-signed
 REFUSED=''
 echo "ok 13 - a misspelt SSL provider in .env is refused, not replaced"
 
+# 14. A site added with site-manager.sh keeps its domain: the primary site must
+# not take it, nor its webroot, and .env keeps the domain it had. A files-only
+# pass would replace the files of that site.
+make_added_site() {
+    make_installed_env "$1"
+    sed -i 's/^DOMAIN=.*/DOMAIN=first.test/' "$1"
+    mkdir -p "${1%/*}/multi-site/sites/mysite.test"
+}
+REFUSED='mysite.test is a site added with multi-site/site-manager.sh'
+run_case added-site headless '' make_added_site
+assert_env "$ENV_FILE" DOMAIN first.test
+assert_env "$ENV_FILE" SITE_PREFIX kvs
+RUN_ENV=(IMPORT_FILES_ONLY=yes IMPORT_REMOTE_HOST=old.test)
+run_case added-site-files headless '' make_added_site
+assert_env "$ENV_FILE" DOMAIN first.test
+RUN_ENV=()
+REFUSED=''
+echo "ok 14 - the primary site cannot take the domain of an added site"
+
 echo "PASS: setup keeps saved prefix, SSL and cache choices and still names a fresh install"
