@@ -106,8 +106,41 @@ LINES
   done
 }
 
+# setup.php names the programs KVS runs. The stock archives name
+# /usr/bin/magick, which Debian 12 lacks, or /usr/local/bin; every run also
+# moved /usr/local/bin to /usr/bin, undoing the owner's own ffmpeg.
+setup_php_programs_exist_on_the_server() {
+  local got bin
+  installed_site
+  KVS_HOST_ROOT="$case_dir/host"
+  mkdir -p "$KVS_HOST_ROOT/usr/bin" "$KVS_HOST_ROOT/usr/local/bin"
+  for bin in ffmpeg convert mariadb-dump; do
+    install -m 755 /dev/null "$KVS_HOST_ROOT/usr/bin/$bin"
+  done
+  programs() {
+    printf '%s\r\n' '<?php' "\$config['project_url']=\"https://example.com\";" \
+      "\$config['php_path']=\"$1/php\";" "\$config['ffmpeg_path']=\"$1/ffmpeg\";" \
+      "\$config['image_magick_path']=\"$1/$2\";" "\$config['mysqldump_path']=\"$1/mysqldump\";" \
+      >"$site/admin/include/setup.php"
+    install_KVS >"$case_dir/log" 2>&1 || fail "install_KVS failed: $(cat "$case_dir/log")"
+    got=$(sed -n 's/.*_path.*="\(.*\)";\r$/\1/p' "$site/admin/include/setup.php" | paste -sd' ')
+    [[ "$got" == "$3" ]] || fail "programs under $1: got '$got', expected '$3'"
+  }
+  # Debian 12 (ImageMagick 6), with a current and an older archive.
+  programs /usr/bin magick "/usr/bin/php8.3 /usr/bin/ffmpeg /usr/bin/convert /usr/bin/mariadb-dump"
+  programs /usr/local/bin convert "/usr/bin/php8.3 /usr/bin/ffmpeg /usr/bin/convert /usr/bin/mariadb-dump"
+  # Debian 13 has magick, and mysqldump where the package gives the link.
+  install -m 755 /dev/null "$KVS_HOST_ROOT/usr/bin/magick"
+  install -m 755 /dev/null "$KVS_HOST_ROOT/usr/bin/mysqldump"
+  programs /usr/bin magick "/usr/bin/php8.3 /usr/bin/ffmpeg /usr/bin/magick /usr/bin/mysqldump"
+  # The owner's own ffmpeg stays.
+  install -m 755 /dev/null "$KVS_HOST_ROOT/usr/local/bin/ffmpeg"
+  programs /usr/local/bin convert "/usr/bin/php8.3 /usr/local/bin/ffmpeg /usr/bin/magick /usr/bin/mysqldump"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
+run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

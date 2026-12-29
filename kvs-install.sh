@@ -1860,6 +1860,28 @@ if (($argv[5] ?? '') !== '') {
 PHP
 }
 
+# sed expressions, one per line, for the programs setup.php names that this
+# host does not have there: KVS 6.4.0 and newer name /usr/bin/magick, which
+# Debian 12 does not ship (ImageMagick 6 has convert), older archives name
+# /usr/local/bin. A program that is in place stays, an ffmpeg the owner built
+# in /usr/local/bin above all. KVS_HOST_ROOT is the host's root for the tests.
+kvs_binary_path_edits() {
+    local file=$1 root=${KVS_HOST_ROOT:-} entry key pattern current name found
+    for entry in "ffmpeg_path ffmpeg" "image_magick_path magick convert" "mysqldump_path mysqldump mariadb-dump"; do
+        key=${entry%% *}
+        pattern="^([[:space:]]*\\\$config[[:space:]]*\\[[[:space:]]*['\"]${key}['\"][[:space:]]*\\][[:space:]]*=[[:space:]]*['\"])(/[^'\"]*)"
+        current=$(LC_ALL=C sed -n -E "s#$pattern.*#\\2#p" "$file" | head -n 1)
+        [[ -n $current && ! -x $root$current ]] || continue
+        found=""
+        for name in ${entry#* }; do
+            if [[ -x $root/usr/bin/$name ]]; then found=$name; break; fi
+        done
+        [[ -n $found ]] || continue
+        echo "$key: $current is not on this server, set to /usr/bin/$found" >&2
+        printf 's#%s#\\1/usr/bin/%s#\n' "$pattern" "$found"
+    done
+}
+
 set_kvs_project_url() (
     local file=$1 target=$2 stage
     local -a edits
@@ -1872,7 +1894,8 @@ set_kvs_project_url() (
     kvs_project_url_literal script "$file" "$target" "$file" "${3:+$DOMAIN}" >"$stage/edit.sed" || return $?
     edits=(-E -f "$stage/edit.sed")
     if [[ -n ${3:-} ]]; then
-        edits+=(-e "s|/PATH|$3|" -e 's|/usr/local/bin/|/usr/bin/|'
+        kvs_binary_path_edits "$file" >>"$stage/edit.sed" || return $?
+        edits+=(-e "s|/PATH|$3|" -e 's|/usr/local/bin/php|/usr/bin/php|'
             -e "s|/usr/bin/php[0-9.]*|/usr/bin/php$PHP|")
     fi
     LC_ALL=C sed "${edits[@]}" -- "$file" >"$stage/setup.php" || return $?
