@@ -4621,7 +4621,9 @@ main() {
   initialize_runtime_input
   initialCheck
 
-  if [[ -e /var/www ]]; then
+  # A new host is offered the installation alone, unless MENU_OPTION asks for
+  # something else: the update of phpMyAdmin or of the script, or nothing.
+  if [[ -e /var/www || "${MENU_OPTION:-}" =~ ^[3-5]$ ]]; then
     manageMenu
   else
     chooseInstallationType

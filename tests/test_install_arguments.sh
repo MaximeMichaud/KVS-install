@@ -1,7 +1,8 @@
 #!/bin/bash
 # shellcheck disable=SC1091,SC2329
 set -eo pipefail
-source "$(dirname "$0")/../kvs-install.sh"
+cd "$(dirname "$0")/.."
+source ./kvs-install.sh
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -41,4 +42,26 @@ grep -qxF 'install []' "$work/effects" || fail "plain install changed"
 run --dev
 [[ $status == 0 ]] || fail "development install failed"
 grep -qxF 'install [--dev]' "$work/effects" || fail "--dev was not forwarded"
+
+# MENU_OPTION is followed on a new host too: 3, 4 and 5 are no installation.
+# A mount namespace hides the /var/www this host may have, where it can.
+if unshare -rm mount -t tmpfs none /var 2>/dev/null; then
+    for option in '' 1 3 4 5; do
+        expected=chooseInstallationType
+        [[ ! $option =~ [345] ]] || expected=manageMenu
+        # shellcheck disable=SC2016
+        [[ $(unshare -rm bash -c '
+            mount -t tmpfs none /var && source "$1"
+            MENU_OPTION=$2
+            for step in initialize_runtime_defaults initialize_runtime_output initialize_runtime_input initialCheck; do
+                eval "$step() { :; }"
+            done
+            manageMenu() { echo "$FUNCNAME"; }
+            chooseInstallationType() { echo "$FUNCNAME"; }
+            main
+        ' _ "$PWD/kvs-install.sh" "$option") == "$expected" ]] || fail "MENU_OPTION='$option' on a new host did not reach $expected"
+    done
+else
+    echo 'skip: no mount namespace here to stand in for a new host'
+fi
 echo 'ok - installer arguments are checked before initialization'
