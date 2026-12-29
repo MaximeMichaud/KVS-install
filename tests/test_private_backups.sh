@@ -223,6 +223,28 @@ migrate
 grep -Fxq kept "$first/one.tar.gz"
 grep -Fxq different "$(folder)/one.tar.gz"
 
+# A site imported from another Docker server brings settings that name a folder
+# of that server's volume. An empty volume holds nothing to protect: the same
+# folder is created, so that archives copied from the old volume fit in later.
+fresh
+write_config "$store/$id"
+cp "$cfg" "$sandbox/moved"
+mkdir "$store/00000000000000000000000000000000"
+printf 'Deny from all' > "$store/00000000000000000000000000000000/.htaccess"
+migrate > "$sandbox/output" || { echo 'An imported private folder must not stop an empty volume.' >&2; exit 1; }
+grep -Fq "created empty" "$sandbox/output"
+cmp "$cfg" "$sandbox/moved"
+[ "$(stat -c %a "$store/$id")" = 700 ]
+grep -Fq 'already uses private storage' <<< "$(migrate)"
+# With archives of another folder in the volume, the step still stops.
+rmdir "$store/$id"
+mkdir "$store/ffffffffffffffffffffffffffffffff"
+printf 'other' > "$store/ffffffffffffffffffffffffffffffff/.hidden.tar.gz"
+cp "$sandbox/original" "$old/week 1.tar.gz"
+refuse 'archives of another folder'
+grep -Fq 'Restore the matching volume' "$sandbox/error"
+[ ! -e "$store/$id" ]
+
 # The step of the init image, which setup.sh runs while PHP can still write a
 # backup. The writer keeps its file open: what it writes after the removal of
 # the original would be lost, and the first part would pass for the archive.

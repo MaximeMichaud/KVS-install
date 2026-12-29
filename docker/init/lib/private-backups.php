@@ -128,9 +128,33 @@ function configuredFolder(array $config): string
     return $configured === '' ? '' : (rtrim($configured, '/') ?: '/');
 }
 
+// Anything in the volume but the record of a move and folders without archive:
+// KVS writes an access file in its own.
+function volumeInUse(string $store): bool
+{
+    foreach (new FilesystemIterator($store) as $entry) {
+        if ($entry->isLink() || !$entry->isDir()) {
+            if (!str_starts_with($entry->getFilename(), '.pending')) {
+                return true;
+            }
+        } elseif (!$entry->isReadable() || array_diff(scandir($entry->getPathname()), ['.', '..', '.htaccess'])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Verify the private folder and restrict access to the settings to its owner.
+// The settings of a site imported from another server name a folder of the
+// volume there. Creating it in an empty volume hides no archive.
 function checkManaged(string $folder, string $file, string $raw): void
 {
+    if (!file_exists($folder) && !is_link($folder) && !volumeInUse(dirname($folder))) {
+        checkDirectory($folder);
+        syncDirectory(dirname($folder));
+        echo 'The backup volume was empty. The private folder of the plugin was created empty: ',
+            "copy its archives from the kvs-backups volume of the previous server to keep them.\n";
+    }
     requireState(realpath($folder) === $folder && is_dir($folder) && is_writable($folder),
         'The configured private backups are missing. Restore the matching volume before continuing.');
     if (fileperms($file) & 0077) {

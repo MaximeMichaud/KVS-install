@@ -148,7 +148,9 @@ checks SHA-256 hashes before changing the settings and removing the old
 files. Conflicting copies are retained.
 Verify the archive list and create a test backup under **Plugins → Backup**.
 For a move, restore or rollback, keep the volume together with the plugin
-settings. A web root copy alone no longer includes the archives. Removing
+settings. A web root copy alone no longer includes the archives. When a site
+from another server starts on an empty volume, the step creates its folder
+empty. Copy the archives of the old volume into that folder. Removing
 the volume with `docker compose down -v` destroys them.
 
 ## Requests to the IP address or an unknown domain
