@@ -1325,7 +1325,27 @@ stage_nginx_files() {
   install_nginx_conf_file conf.d/domain.conf "$staging/conf.d/$DOMAIN.conf.disabled" "$source_dir" || return $?
   render_nginx_site_config "$staging/conf.d/$DOMAIN.conf.disabled" || return $?
   install_nginx_conf_file conf.d/sslgen.conf "$staging/conf.d/sslgen.conf" "$source_dir" || return $?
-  render_nginx_site_config "$staging/conf.d/sslgen.conf"
+  render_nginx_site_config "$staging/conf.d/sslgen.conf" || return $?
+  # The DNS check accepts an AAAA record of this server, so nginx answers on
+  # IPv6 too, and refuses unknown hosts there as nginx.conf does on IPv4. A
+  # kernel without IPv6 has no such file and refuses the address.
+  [[ -e "${KVS_HOST_ROOT:-}/proc/net/if_inet6" ]] || return 0
+  sed -i -E 's/^([[:space:]]*listen[[:space:]]+)([0-9]+.*)$/&\n\1[::]:\2/' \
+    "$staging/conf.d/$DOMAIN.conf.disabled" "$staging/conf.d/sslgen.conf" || return $?
+  cat >"$staging/conf.d/ipv6-default.conf" <<'NGINX'
+# Unknown hosts over IPv6, see the default servers of nginx.conf.
+server {
+    listen [::]:80 default_server;
+    server_name _;
+    return 444;
+}
+server {
+    listen [::]:443 ssl default_server;
+    ssl_reject_handshake on;
+    server_name _;
+    return 444;
+}
+NGINX
 }
 
 # save_replaced_nginx_files <staging dir> <nginx dir>

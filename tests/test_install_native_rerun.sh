@@ -599,6 +599,35 @@ php_follows_the_installed_release() {
   [[ "$(php_for 7.0.3)" == "8.1 "* ]] || fail "a first run does not follow the archive"
 }
 
+# The DNS check says OK for an AAAA record of the server, but nginx listened
+# on IPv4 alone: visitors with IPv6 only were refused.
+site_answers_on_ipv6() {
+  local file
+  installed_site
+  nginx_step
+  KVS_HOST_ROOT="$case_dir/host"
+  mkdir -p "$KVS_NGINX_DIR/conf.d" "$KVS_HOST_ROOT/proc/net"
+  # listeners <address prefix, as an expression> <file>: port and options of each.
+  listeners() { sed -n -E "s/^ *listen +$1([0-9]+.*);/\1/p" "$2"; }
+
+  : >"$KVS_HOST_ROOT/proc/net/if_inet6"
+  aptinstall_nginx >"$case_dir/log" 2>&1 || fail "the nginx step failed: $(cat "$case_dir/log")"
+  for file in "$DOMAIN.conf.disabled" sslgen.conf; do
+    file="$KVS_NGINX_DIR/conf.d/$file"
+    [[ -n "$(listeners '' "$file")" && "$(listeners '' "$file")" == "$(listeners '\[::\]:' "$file")" ]] ||
+      fail "${file##*/} listens on IPv4 only: $(grep listen "$file")"
+  done
+  # Unknown hosts are refused there as on IPv4, by the same two servers.
+  [[ "$(listeners '' "$KVS_NGINX_DIR/nginx.conf")" == "$(listeners '\[::\]:' "$KVS_NGINX_DIR/conf.d/ipv6-default.conf")" ]] ||
+    fail "unknown hosts reach the site over IPv6"
+
+  # nginx does not start on an address the kernel does not have.
+  rm "$KVS_HOST_ROOT/proc/net/if_inet6"
+  aptinstall_nginx >"$case_dir/log" 2>&1 || fail "the nginx step failed: $(cat "$case_dir/log")"
+  ! grep -Fr 'listen' "$KVS_NGINX_DIR/nginx.conf" "$KVS_NGINX_DIR/conf.d" | grep -F '[::]' ||
+    fail "IPv6 is asked for on a server without it"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -616,6 +645,7 @@ run_case "the owner's cron jobs survive a damaged KVS block" owner_cron_jobs_sur
 run_case "the schedule of the site's cron job is kept" site_cron_schedule_is_kept
 run_case "an incomplete acme.sh clone is made again" incomplete_acme_clone_is_made_again
 run_case "PHP follows the KVS release that is installed" php_follows_the_installed_release
+run_case "the site answers on IPv6" site_answers_on_ipv6
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"
