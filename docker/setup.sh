@@ -3047,6 +3047,7 @@ import_extract_cli_package() {
         trap 'rm -rf -- "$stage"' EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM
+        trap 'exit 129' HUP
         import_cli_prepare "$IMPORT_ARCHIVE" "$IMPORT_CLI_APPLICATION_ARCHIVE" "$stage" >&2 || exit 1
         import_cli_inputs_unchanged || exit 1
         IMPORT_SITE_DIR="$stage/www" IMPORT_DB_DUMP="$stage/database.sql.zst" import_validate_local_materials >&2 || exit 1
@@ -3834,6 +3835,7 @@ import_fetch_archive() {
         trap 'rm -rf -- "$stage"' EXIT
         trap 'exit 130' INT
         trap 'exit 143' TERM
+        trap 'exit 129' HUP
         rm -rf -- "$stage"
         mkdir -m 700 "$stage" || exit 1
         # The archive can restore permissions on its own root entry.

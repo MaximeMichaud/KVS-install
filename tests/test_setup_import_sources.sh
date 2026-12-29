@@ -693,6 +693,53 @@ test_nested_stage_preserves_site_entries() {
     pass 'a nested extraction stage preserves site entries and refuses an exact collision'
 }
 
+# A lost SSH session hangs up the setup: like Ctrl-C, it must not leave the
+# extracted site and its database dump behind.
+# shellcheck disable=SC2329  # Stubs called by the extracted setup functions.
+test_a_hangup_leaves_no_extracted_copy() {
+    local work="$TMP_ROOT/hangup" name signal leader start
+
+    mkdir -p "$work"
+    for name in import_fetch_archive import_extract_cli_package; do
+        awk -v signature="$name() {" '$0 == signature { capture = 1 } capture { print } capture && /^}$/ { exit }' \
+            "$REPO_ROOT/docker/setup.sh"
+    done | sed "s#\"/var/www/\$DOMAIN\"#\"$work/www/\$DOMAIN\"#g" > "$work/functions.sh"
+    cat > "$work/run.sh" <<EOF
+#!/bin/bash
+source "$REPO_ROOT/docker/lib/import.sh"
+source "$work/functions.sh"
+CYAN='' GREEN='' RED='' NC='' DOMAIN=example.com IMPORT_ARCHIVE=site.tar IMPORT_ARCHIVE_COMMAND=tar IMPORT_STAGING="$work/import"
+import_cli_inputs_unchanged() { :; }
+# The destination is a mount point: the extraction happens inside it.
+stat() { if [ "\${4:-}" = "$work/www/example.com" ]; then echo 99; else command stat "\$@"; fi; }
+unpack() { mkdir -p "\$1" && echo dump > "\$1/dump.sql" && : > "$work/started" && sleep 30; }
+import_archive_extract() { unpack "\$3"; }
+import_cli_prepare() { unpack "\$3"; }
+case "\$1" in
+    archive) import_fetch_archive ;;
+    package) import_extract_cli_package "$work/www/example.com" ;;
+esac
+EOF
+    for name in archive package; do
+        for signal in HUP INT TERM; do
+            rm -rf "$work/www" "$work/started"
+            mkdir -p "$work/www/example.com"
+            setsid env --default-signal=HUP,INT,TERM bash "$work/run.sh" "$name" > "$work/output" 2>&1 &
+            leader=$!
+            start=$SECONDS
+            until [ -e "$work/started" ] || [ $((SECONDS - start)) -ge 30 ]; do sleep 0.1; done
+            [ -e "$work/started" ] || fail "the $name extraction did not start: $(cat "$work/output")"
+            kill -"$signal" -- "-$leader"
+            wait "$leader" 2>/dev/null || true
+            start=$SECONDS
+            while pgrep -s "$leader" > /dev/null && [ $((SECONDS - start)) -lt 20 ]; do sleep 0.1; done
+            [ -z "$(find "$work/www" -name dump.sql)" ] ||
+                fail "$signal left the extracted $name behind: $(find "$work/www" -name dump.sql)"
+        done
+    done
+    pass 'a hangup, like Ctrl-C, leaves no extracted copy behind'
+}
+
 test_destination_marker_allows_a_repeat_of_the_same_source_only() {
     local destination="$TMP_ROOT/marker-dest"
     local status
@@ -3173,6 +3220,7 @@ test_settle_rejects_linked_import_materials
 test_settle_preserves_complete_entry_names
 test_nested_stage_preserves_site_entries
 test_stage_directory_follows_the_destination_filesystem
+test_a_hangup_leaves_no_extracted_copy
 test_destination_marker_allows_a_repeat_of_the_same_source_only
 test_take_over_moves_the_files_of_an_earlier_import
 test_url_domain_and_key_value_helpers
