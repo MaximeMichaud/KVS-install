@@ -363,6 +363,25 @@ test_definer_text_in_row_data_is_kept_on_every_line() {
     pass "DEFINER text in row data is kept on every line of an INSERT"
 }
 
+# The container database is named after the domain, as the old one can be:
+# dropping it would leave the replay without a database.
+test_drop_database_never_reaches_the_replay() {
+    local dump="$TMP_ROOT/drop-database.sql"
+    {
+        echo '/*!40000 DROP DATABASE IF EXISTS `example.com`*/;'
+        echo 'DROP DATABASE IF EXISTS `example.com`;'
+    } > "$dump"
+    make_dump "$TMP_ROOT/drop-database-rest.sql" yes
+    cat "$TMP_ROOT/drop-database-rest.sql" >> "$dump"
+    echo "INSERT INTO \`ktvs_options\` VALUES ('NOTE','DROP DATABASE x');" >> "$dump"
+    import_prepare_dump "$dump" ktvs_ 7.0.2 /home/old/www /var/www/kvs "$TMP_ROOT/drop-database.out" token >/dev/null ||
+        fail "a dump made with --add-drop-database must be prepared"
+    grep -q 'DROP DATABASE IF' "$TMP_ROOT/drop-database.out" &&
+        fail "DROP DATABASE must be dropped with CREATE DATABASE and USE: $(grep 'DROP DATABASE IF' "$TMP_ROOT/drop-database.out")"
+    grep -Fq "('NOTE','DROP DATABASE x')" "$TMP_ROOT/drop-database.out" || fail "row data must never be rewritten"
+    pass "DROP DATABASE of the old server never reaches the replay"
+}
+
 test_sql_escaping_survives_quotes_and_like_wildcards() {
     local sql
     sql=$(import_path_rewrite_sql ktvs_ "/srv/it's_100%/www" /var/www/kvs)
@@ -1439,6 +1458,7 @@ test_an_old_rsync_on_the_old_server_runs_one_stream
 test_prepared_dump_loads_into_the_container_database
 test_a_dump_that_creates_tables_if_missing_is_accepted
 test_definer_text_in_row_data_is_kept_on_every_line
+test_drop_database_never_reaches_the_replay
 test_sql_escaping_survives_quotes_and_like_wildcards
 test_a_trailing_slash_in_project_path_still_moves_the_server_paths
 test_site_placement_copies_once_and_refuses_a_used_directory
