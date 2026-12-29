@@ -628,6 +628,29 @@ site_answers_on_ipv6() {
     fail "IPv6 is asked for on a server without it"
 }
 
+# "yes" or "true", which the Docker installation takes, were read as no:
+# encoded files without their loader, no automatic updates, and nothing said.
+headless_answers_in_any_spelling() {
+  local answers expected
+  KVS_ARCHIVE_DIR="$case_dir" KVS_PHP_VERSION=""
+  touch "$case_dir/KVS_7.0.3_[example.com].zip"
+  while IFS='|' read -r answers expected; do
+    read -r IONCUBE AUTOPACKAGEUPDATE USE_WWW SSL_PROVIDER <<<"$answers"
+    HEADLESS=y
+    installQuestions >"$case_dir/log" 2>&1 || fail "$answers refused: $(cat "$case_dir/log")"
+    [[ "$IONCUBE $AUTOPACKAGEUPDATE $USE_WWW $SSL_PROVIDER" == "$expected" ]] ||
+      fail "$answers read as $IONCUBE $AUTOPACKAGEUPDATE $USE_WWW $SSL_PROVIDER"
+  done <<'ANSWERS'
+yes true yes LetsEncrypt|YES YES true letsencrypt
+YES YES false zerossl|YES YES false zerossl
+no off 0 selfsigned|NO NO false selfsigned
+ANSWERS
+  for answers in "maybe YES false zerossl" "YES YES www zerossl" "YES YES true lets-encrypt"; do
+    read -r IONCUBE AUTOPACKAGEUPDATE USE_WWW SSL_PROVIDER <<<"$answers"
+    if installQuestions >"$case_dir/log" 2>&1; then fail "$answers was accepted"; fi
+  done
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -646,6 +669,7 @@ run_case "the schedule of the site's cron job is kept" site_cron_schedule_is_kep
 run_case "an incomplete acme.sh clone is made again" incomplete_acme_clone_is_made_again
 run_case "PHP follows the KVS release that is installed" php_follows_the_installed_release
 run_case "the site answers on IPv6" site_answers_on_ipv6
+run_case "headless answers count in any usual spelling" headless_answers_in_any_spelling
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

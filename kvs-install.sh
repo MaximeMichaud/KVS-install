@@ -666,6 +666,34 @@ configure_php_for_kvs_archive() {
     "${version_major}.${version_minor}.${version_patch}" || return $?
 }
 
+# The headless answers in the spelling the steps compare with. "yes" for
+# "YES" left ionCube or the automatic updates out without a word, and an
+# unknown certificate provider meant acme.sh's own default.
+normalize_headless_answers() {
+  local name value yes no
+
+  for name in IONCUBE AUTOPACKAGEUPDATE USE_WWW; do
+    yes=YES no=NO
+    [[ "$name" != USE_WWW ]] || yes=true no=false
+    value=${!name:-}
+    case "${value,,}" in
+      "") ;;
+      yes|true|1|on) printf -v "$name" '%s' "$yes" ;;
+      no|false|0|off) printf -v "$name" '%s' "$no" ;;
+      *)
+        echo "Error: $name=$value is not an answer: use $yes or $no" >&2
+        return 1
+        ;;
+    esac
+  done
+  SSL_PROVIDER=${SSL_PROVIDER:-letsencrypt}
+  SSL_PROVIDER=${SSL_PROVIDER,,}
+  if [[ ! "$SSL_PROVIDER" =~ ^(letsencrypt|zerossl|selfsigned)$ ]]; then
+    echo "Error: unknown SSL_PROVIDER=$SSL_PROVIDER: use letsencrypt, zerossl or selfsigned" >&2
+    return 1
+  fi
+}
+
 function installQuestions() {
   local series_choice
 
@@ -816,6 +844,7 @@ function installQuestions() {
       read -n1 -r -p "Press any key to continue..."
     fi
   else
+    normalize_headless_answers || return $?
     file=$(find_kvs_archive "${KVS_ARCHIVE_DIR:-/root}") || return $?
     configure_php_for_kvs_archive "$file" || return $?
   fi
