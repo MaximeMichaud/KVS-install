@@ -155,12 +155,14 @@ if [ -f "$KVS_PATH/admin/include/setup.php" ]; then
     # Imported files can use either quote style and ordinary PHP spacing.
     old_project_path=$(setup_php_value project_path)
     old_project_path=${old_project_path%/}
-    set_setup_php_value project_path "$KVS_PATH"
-    log_info "Project path: $KVS_PATH"
     if [ -n "$old_project_path" ] && [ "$old_project_path" != "$KVS_PATH" ]; then
         adopt_user_ini_paths "$old_project_path"
         adopt_plugin_setting_paths "$old_project_path"
     fi
+    # Written once the other files follow: a run stopped before this line
+    # still finds the old directory and rewrites what is left.
+    set_setup_php_value project_path "$KVS_PATH"
+    log_info "Project path: $KVS_PATH"
 
     # Configure project_url based on USE_WWW
     PROJECT_URL=$(get_project_url)

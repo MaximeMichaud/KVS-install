@@ -367,4 +367,27 @@ cp "$site/admin/data/plugins/backup/data.dat" "$TEST_DIR/backup.first"
 run_config "$site" > "$TEST_DIR/plugins-again.log" 2>&1 || fail "the second run must succeed"
 cmp -s "$site/admin/data/plugins/backup/data.dat" "$TEST_DIR/backup.first" || fail "a second run must leave the plugin settings unchanged"
 
+# --- an init stopped during these rewrites finishes them on the next run ----
+# The walk over a large site takes time. project_path is what tells a site
+# that still needs them: written first, it made the next run skip them, and
+# an old open_basedir or auto_prepend_file then failed every page.
+site="$TEST_DIR/stopped"
+write_site "$site" /usr/bin/php /usr/bin/ffmpeg /usr/bin/convert /usr/bin/mysqldump
+mkdir -p "$site/admin/data/plugins/backup" "$TEST_DIR/stop-bin"
+printf '%s\n' 'open_basedir = /home/old/www:/tmp' > "$site/.user.ini"
+printf '%s' 'a:1:{s:13:"backup_folder";s:31:"/home/old/www/admin/data/backup";}' > "$site/admin/data/plugins/backup/data.dat"
+# shellcheck disable=SC2016  # The stub expands it: the step itself is killed.
+printf '%s\n' '#!/bin/bash' 'kill -KILL "$STOP_PID"' > "$TEST_DIR/stop-bin/find"
+chmod +x "$TEST_DIR/stop-bin/find"
+# shellcheck disable=SC2016
+if PATH="$TEST_DIR/stop-bin:$PATH" TEST_KVS_PATH="$site" DOMAIN=example.com MARIADB_PASSWORD=test-password \
+    bash -c 'export STOP_PID=$$; exec bash "$1"' bash "$TEST_DIR/10-config-php.sh" > /dev/null 2>&1; then
+    fail "the first run was meant to be killed"
+fi
+run_config "$site" > "$TEST_DIR/stopped.log" 2>&1 || fail "the run after a kill must succeed: $(cat "$TEST_DIR/stopped.log")"
+grep -Fxq "open_basedir = $site:/tmp" "$site/.user.ini" ||
+    fail "a run stopped during the rewrites left the old directory (got '$(cat "$site/.user.ini")')"
+grep -Fq "\"$site/admin/data/backup\"" "$site/admin/data/plugins/backup/data.dat" ||
+    fail "a run stopped during the rewrites left the old plugin settings"
+
 echo "PASS: binaries of an imported site point inside the containers"
