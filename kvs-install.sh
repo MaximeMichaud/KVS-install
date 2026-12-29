@@ -1509,7 +1509,16 @@ extract_kvs_archive() {
   local archive
   archive=$(find_kvs_archive "$archive_dir") && kvs_rewrite_member "$archive" >/dev/null || return 1
   mkdir -p "$kvs_path" || return $?
-  unzip -o "$archive" -d "$kvs_path" || return $?
+  # setup_db.php is what the check above reads as an installed site: it goes
+  # in last, once everything else is there, so a run after an extraction cut
+  # short (Ctrl-C, a full disk) extracts again instead of keeping half a site.
+  local db_setup=admin/include/setup_db.php
+  unzip -o "$archive" -x "$db_setup" -d "$kvs_path" || return $?
+  if unzip -Z1 "$archive" "$db_setup" >/dev/null 2>&1; then
+    mkdir -p "$kvs_path/${db_setup%/*}" &&
+      unzip -p "$archive" "$db_setup" >"$kvs_path/$db_setup.tmp" &&
+      mv -f -- "$kvs_path/$db_setup.tmp" "$kvs_path/$db_setup" || return 1
+  fi
   if [[ -n ${3:-} ]]; then
     # Return the exact upload to the caller for removal after publication.
     printf -v "$3" '%s' "$archive"
