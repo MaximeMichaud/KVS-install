@@ -168,7 +168,28 @@ test_a_computed_database_setting_never_reaches_another_database() {
     pass 'a database setting PHP computes never leads to another database'
 }
 
+# A dollar sign no name follows and a backslash before a plain character
+# are themselves in a double quoted PHP string: the site works with such a
+# password, and the export refused to read it.
+test_double_quoted_values_keep_what_php_keeps() {
+    local site="$TEST_DIR/quoted" line
+
+    make_site "$site"
+    for line in '"Qz9$"|Qz9$' '"a$1b$ c"|a$1b$ c' '"5\%\d{x}"|5\%\d{x}' '"\$a\\\"b"|$a\"b' $'"p\303\251$-"|p\303\251$-'; do
+        write_setup_db "$site" "'localhost'" "${line%|*}"
+        run_export detect --no-size "$site" || fail "the password ${line%|*} must be read: $(cat "$ERR")"
+        grep -Fq "password=[${line#*|}]" "$CLIENT_LOG" || fail "the password ${line%|*}: $(head -n 1 "$CLIENT_LOG")"
+    done
+    for line in '"a$b"' '"a$_"' '"a{$b}"' '"a${b}"' '"a\tb"' '"a\101"' $'"a$\303\251"'; do
+        write_setup_db "$site" "'localhost'" "$line"
+        run_export detect --no-size "$site" && fail "a password PHP expands must be refused: $line"
+        [ ! -s "$CLIENT_LOG" ] || fail "no client may run with a guess for $line"
+    done
+    pass 'a double quoted value keeps what PHP keeps'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
 test_a_computed_database_setting_never_reaches_another_database
+test_double_quoted_values_keep_what_php_keeps

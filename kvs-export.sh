@@ -667,29 +667,39 @@ kvs_php_unescape() {
 }
 
 # Undo the escaping of a PHP double quoted string for the three sequences
-# that stand for one character: \" \\ and \$. Anything else PHP would expand
-# there (\t, \x41, an octal or unicode escape, a $name or {$...}) returns 1
-# with nothing printed: the caller refuses the value rather than hand a
-# guess to the database client.
+# that stand for one character: \" \\ and \$. A backslash or a dollar sign
+# PHP leaves alone there ("5\%", "pa$", "a$1") stays as it is. Anything PHP
+# would expand (\t, \x41, an octal or unicode escape, a $name or {$...})
+# returns 1 with nothing printed: the caller refuses the value rather than
+# hand a guess to the database client. The ranges below are those of ASCII.
 kvs_php_unescape_double() {
+    local LC_ALL=C
     local value="${1:-}"
     local out=""
     local c
 
     while [ -n "$value" ]; do
         c=${value:0:1}
-        if [ "$c" = "\\" ]; then
-            case ${value:1:1} in
-                '"' | "\\" | '$') out=$out${value:1:1} ;;
-                *) return 1 ;;
-            esac
-            value=${value:2}
-        elif [ "$c" = '$' ]; then
-            return 1
-        else
-            out=$out$c
-            value=${value:1}
-        fi
+        case $c in
+            "\\")
+                case ${value:1:1} in
+                    '"' | "\\" | '$')
+                        c=${value:1:1}
+                        value=${value:1}
+                        ;;
+                    [nrtvefxu0-7] | '') return 1 ;;
+                esac
+                ;;
+            '$')
+                case ${value:1:1} in
+                    '' | [\ -@] | '[' | "\\" | ']' | '^' | '`' | '|' | '}' | '~') ;;
+                    *) return 1 ;;
+                esac
+                ;;
+            '{') [ "${value:1:1}" != '$' ] || return 1 ;;
+        esac
+        out=$out$c
+        value=${value:1}
     done
     printf '%s' "$out"
 }
@@ -700,7 +710,7 @@ kvs_php_unescape_double() {
 # paren, several defines may share a line, the name and the value may each
 # be single or double quoted, and the first definition wins (a later one
 # only warns). The value is returned already unescaped. A double quoted
-# value PHP would expand (an escape other than \" \\ \$, or a variable)
+# value PHP would expand (an escape such as \t or \x41, or a variable)
 # and an unterminated one are refused: status 1 with the reason on stderr.
 # The third argument names the variable that gets the value: in a command
 # substitution the reason would never reach the JSON report.
