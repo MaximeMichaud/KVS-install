@@ -358,6 +358,32 @@ memcached_size_is_kept() {
   done <<<$'640:640\n1024:1024\n64:256\n256:256'
 }
 
+# A loader copied over the one PHP uses, on a disk that fills up, left half
+# a file: PHP no longer started, the site and the KVS cron were down.
+ioncube_loader_survives_a_failed_copy() {
+  IONCUBE=YES PHP=8.3 IONCUBE_WORK_DIR="$case_dir/work" KVS_PHP_INI_DIR="$case_dir/php" php_path="$case_dir/ext"
+  mkdir -p "$php_path" "$IONCUBE_WORK_DIR" "$case_dir/src/ioncube"
+  echo "loader in use" >"$php_path/ioncube_loader_lin_8.3.so"
+  head -c 300000 /dev/zero >"$case_dir/src/ioncube/ioncube_loader_lin_8.3.so"
+  tar -czf "$case_dir/loaders.tar.gz" -C "$case_dir/src" ioncube
+  dpkg() { echo amd64; }
+  curl() { cp "$case_dir/loaders.tar.gz" "$4"; }
+  systemctl() { :; }
+  # The file size limit stands for the full disk, for this copy alone.
+  cp() { (
+    [[ "$1" != *.so ]] || { trap '' XFSZ; ulimit -f 100; }
+    command cp "$@"
+  ); }
+  if install_ioncube >"$case_dir/log" 2>&1; then fail "a loader cut short was accepted"; fi
+  [[ "$(head -c 20 "$php_path/ioncube_loader_lin_8.3.so" | tr -d '\0')" == "loader in use" ]] ||
+    fail "the loader PHP uses is now $(stat -c %s "$php_path/ioncube_loader_lin_8.3.so") bytes of 300000"
+  [[ "$(ls -A "$php_path")" == ioncube_loader_lin_8.3.so ]] || fail "a partial loader stays: $(ls -A "$php_path")"
+
+  unset -f cp
+  install_ioncube >"$case_dir/log" 2>&1 || fail "the ionCube step failed: $(cat "$case_dir/log")"
+  [[ "$(stat -c '%s %a' "$php_path/ioncube_loader_lin_8.3.so")" == "300000 644" ]] || fail "the new loader is not in place"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -367,6 +393,7 @@ run_case "a valid certificate survives a failed issue" valid_certificate_survive
 run_case "the names of the certificate survive the run" certificate_names_survive_the_rerun
 run_case "a failed key download keeps the apt keyrings" apt_keyrings_survive_a_failed_download
 run_case "the owner's memcached size is kept" memcached_size_is_kept
+run_case "a failed copy keeps the ionCube loader" ioncube_loader_survives_a_failed_copy
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

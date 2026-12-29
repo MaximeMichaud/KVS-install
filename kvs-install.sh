@@ -3112,9 +3112,12 @@ function install_ioncube() {
     rm -rf "$archive" "$extract_dir"
     return 1
   fi
-  if ! cp "$loader" "$php_path"/; then
+  # Under a temporary name first: PHP runs with the loader in place, and a
+  # copy over it that a full disk cuts short would stop every PHP start.
+  if ! cp "$loader" "$php_path/.ioncube_loader.tmp" ||
+    ! mv -f "$php_path/.ioncube_loader.tmp" "$php_path/${loader##*/}"; then
     echo "${red}Could not copy the ionCube loader into $php_path${normal}" >&2
-    rm -rf "$archive" "$extract_dir"
+    rm -rf "$archive" "$extract_dir" "$php_path/.ioncube_loader.tmp"
     return 1
   fi
 
