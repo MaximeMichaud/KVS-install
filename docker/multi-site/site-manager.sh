@@ -59,6 +59,20 @@ clear_site_compose_environment() {
     unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE
 }
 
+# Compose prefers a variable of the environment to the site's .env. A DOMAIN
+# left exported by an installation would mount that site's webroot into this
+# one, whose init then rewrites its database settings. Drop what .env sets.
+clear_site_env_overrides() {
+    local key
+    while IFS= read -r key; do
+        # The manager and the Docker client need these two themselves.
+        [[ $key != PATH && $key != HOME ]] || continue
+        if grep -Eq "^[[:space:]]*(export[[:space:]]+)?${key}[[:space:]]*=" "$1/.env"; then
+            unset -v "$key"
+        fi
+    done < <(compgen -e)
+}
+
 # Docker or Compose may outlive a killed manager. Close the installation
 # locks in the child, including copies inherited from an installer parent.
 manager_docker() (
@@ -1737,6 +1751,7 @@ start_site() {
 
     local route="${CADDY_SITES_DIR}/${domain}.caddy"
     check_site_files "$site_dir" starting || return 1
+    clear_site_env_overrides "$site_dir"
     if [ ! -f "$route" ] || [ ! -s "$route" ]; then
         log_error "Missing or empty Caddy route: ${route}. Restore it or run ./site-manager.sh proxy-config ${domain} with the site's TLS and www settings"
         return 1
@@ -1887,6 +1902,7 @@ stop_site() {
     fi
 
     check_site_files "$site_dir" stopping || return 1
+    clear_site_env_overrides "$site_dir"
     log_info "Stopping site: ${domain}"
     cd "$site_dir"
     manager_docker compose down
@@ -1988,6 +2004,7 @@ remove_site() {
     fi
 
     log_info "Removing site: ${domain}"
+    [ ! -f "$site_dir/.env" ] || clear_site_env_overrides "$site_dir"
 
     # Only tear down a Compose project that is this site's own. A site created
     # before add refused the primary's project can share its name, and down -v
