@@ -1429,7 +1429,9 @@ import_archive_list() {
             # prints the names it reports, where an escape sequence would
             # drive the terminal. The other components of that name are
             # decoded, so it still starts with the site root it is under.
-            LC_ALL=C tar --quoting-style=escape -tvf "$file" | LC_ALL=C awk '
+            # Numeric owners: a group name can hold a space ("domain users"),
+            # which would shift the size and the name.
+            LC_ALL=C tar --numeric-owner --quoting-style=escape -tvf "$file" | LC_ALL=C awk '
                 function decode(s,    result, c) {
                     result = ""
                     while (match(s, /\\([0-7][0-7][0-7]|.)/)) {

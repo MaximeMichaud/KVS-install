@@ -626,6 +626,20 @@ test_zip_root_with_pattern_characters_is_peeked() {
     pass "a zip root holding pattern characters is read as a plain name"
 }
 
+# A directory service often names the group of every user "domain users".
+test_tar_owner_names_with_spaces_keep_the_listing_aligned() {
+    local layout result
+
+    layout=$(make_layout tar-owner site/ database.sql)
+    tar --owner='old user:1000' --group='domain users:1000' -cf "$TMP_ROOT/owner.tar" -C "$layout" site database.sql
+    import_archive_list "$TMP_ROOT/owner.tar" tar > "$TMP_ROOT/owner.list"
+    grep -qxF $'f\t6\tsite/contents/videos/1.mp4' "$TMP_ROOT/owner.list" || fail "an owner name with a space must not shift the size and the name: $(grep 1.mp4 "$TMP_ROOT/owner.list")"
+    result=$(import_archive_analyze "$TMP_ROOT/owner.list") || fail "the archive must be accepted"
+    [ "$(import_field "$result" 1),$(import_field "$result" 2)" = site/,database.sql ] || fail "the site and the dump must be found, got '$result'"
+    import_archive_peek "$TMP_ROOT/owner.tar" tar "$(import_field "$result" 1)" "$TMP_ROOT/owner-peek" || fail "the peek must find the configuration"
+    pass "owner and group names with spaces do not break the tar listing"
+}
+
 test_settle_rejects_linked_import_materials() {
     local layout archive stage destination kind result root dump manifest
 
@@ -3328,6 +3342,7 @@ test_extraction_settles_the_site_and_takes_the_dump_out
 test_tar_names_outside_ascii_reach_the_site
 test_zip_names_outside_ascii_reach_the_site
 test_zip_root_with_pattern_characters_is_peeked
+test_tar_owner_names_with_spaces_keep_the_listing_aligned
 test_settle_rejects_linked_import_materials
 test_settle_preserves_complete_entry_names
 test_nested_stage_preserves_site_entries
