@@ -4,8 +4,8 @@
 # each in block order, resume points), then import_remote_files through a
 # fake ssh that runs the old server's side here: the result against
 # rsync -aH, links, hard links and deletions through the rsync pass, a
-# connection lost in a chunk within a run and between runs, and the
-# fallbacks to the rsync alone.
+# connection lost in a chunk within a run and between runs, files the old
+# server cannot read, and the fallbacks to the rsync alone.
 # shellcheck disable=SC2034
 set -uo pipefail
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -122,7 +122,8 @@ same_tree() {
 # A fake ssh: ssh's calling convention, the command run here by bash -c,
 # each command line logged. FAKE_SSH_DROP=<n> cuts the stream of the nth
 # chunk session after FAKE_SSH_DROP_BYTES bytes and ends it as a lost
-# connection does; FAKE_SSH_NO_PERL plays an old server without perl.
+# connection does; FAKE_SSH_NO_PERL plays an old server without perl and
+# FAKE_SSH_PRELOAD loads a library into the programs of the old server.
 mkdir -p "$TEST_DIR/bin"
 cat > "$TEST_DIR/bin/ssh" <<'SSH'
 #!/bin/bash
@@ -140,6 +141,7 @@ if [ -n "${FAKE_SSH_NO_PERL:-}" ]; then
     perl() { echo 'bash: perl: command not found' >&2; return 127; }
     export -f perl
 fi
+[ -z "${FAKE_SSH_PRELOAD:-}" ] || export LD_PRELOAD="$FAKE_SSH_PRELOAD"
 case "$*" in
     *'perl - chunk '*)
         if [ "$(grep -c 'perl - chunk ' "$FAKE_SSH_LOG")" = "${FAKE_SSH_DROP:-0}" ]; then
@@ -330,6 +332,72 @@ test_next_run_resumes_and_applies_deletions() {
     pass "the next run resumes after the last chunk, the rsync pass applies changes and deletions"
 }
 
+# A bad sector on the old server: tar completes the file with zeros, under
+# its real size and time, which the rsync pass takes for a complete copy.
+# The preloaded read() fails past the first 20 kB of the *.damaged files,
+# after it returned the bytes before the bad sector (tar then says that the
+# file shrank) or, for abrupt.damaged, without a short read (a read error).
+test_read_errors_are_reported() {
+    local destination status site="$TEST_DIR/damaged" name drop
+
+    command -v cc > /dev/null 2>&1 || { echo "SKIP: no C compiler to play a disk with a bad sector"; return 0; }
+    cat > "$TEST_DIR/eio.c" <<'C'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+ssize_t read(int fd, void *buffer, size_t count) {
+    static ssize_t (*real_read)(int, void *, size_t);
+    char link[64], path[4096];
+    ssize_t length;
+    off_t offset;
+
+    if (!real_read) real_read = (ssize_t (*)(int, void *, size_t))dlsym(RTLD_NEXT, "read");
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    length = readlink(link, path, sizeof(path) - 1);
+    if (length > 8 && memcmp(path + length - 8, ".damaged", 8) == 0) {
+        offset = lseek(fd, 0, SEEK_CUR);
+        if (offset >= 20480) { errno = EIO; return -1; }
+        if (!strstr(path, "abrupt") && offset + (off_t)count > 20480) count = 20480 - offset;
+    }
+    return real_read(fd, buffer, count);
+}
+C
+    cc -shared -fPIC -o "$TEST_DIR/eio.so" "$TEST_DIR/eio.c" -ldl || fail "the read() of a bad sector does not build"
+    mkdir -p "$site/a: b"
+    for name in abrupt plain "$(printf 'c:\\d \303\251\nx')"; do
+        head -c 100000 /dev/urandom > "$site/a: b/$name.damaged"
+    done
+    printf 'whole' > "$site/whole.txt"
+    age_tree "$site"
+    for drop in 0 1; do
+        destination="$TEST_DIR/dest-damaged-$drop"
+        : > "$FAKE_SSH_LOG"
+        # The second time the connection is lost once the padded files are
+        # there, before the chunk ends, and the next run is a plain rsync.
+        status=$(SITE=$site run_import "$destination" "$TEST_DIR/damaged.out" FAKE_SSH_PRELOAD="$TEST_DIR/eio.so" \
+            FAKE_SSH_DROP="$drop" FAKE_SSH_DROP_BYTES=300000 IMPORT_TRANSFER_RETRIES=0)
+        if [ "$drop" = 1 ]; then
+            [ "$status" -eq 255 ] || fail "the lost connection must stop the run, status $status"
+            status=$(SITE=$site run_import "$destination" "$TEST_DIR/damaged.out" FAKE_SSH_PRELOAD="$TEST_DIR/eio.so" IMPORT_TRANSFER_ORDER=name)
+        fi
+        [ "$drop" = 1 ] || { grep -q 'abrupt.damaged: Warning: Read error' "$TEST_DIR/damaged.out" && grep -q 'plain.damaged: File shrank' "$TEST_DIR/damaged.out"; } ||
+            fail "tar must meet both kinds of read errors: $(cat "$TEST_DIR/damaged.out")"
+        [ "$status" -eq 23 ] || fail "files the old server cannot read must fail the transfer with 23, got $status: $(cat "$TEST_DIR/damaged.out")"
+        for name in "$site/a: b"/*.damaged; do
+            name=${name##*/}
+            [ ! -e "$destination/a: b/$name" ] || cmp -s "$site/a: b/$name" "$destination/a: b/$name" ||
+                fail "a file completed with zeros was kept: $name"
+        done
+        [ "$(cat "$destination/whole.txt")" = whole ] || fail "the readable files must come"
+    done
+    pass "a file the old server cannot read to its end is reported, never kept completed with zeros"
+}
+
 test_fallbacks() {
     local status shm
 
@@ -375,4 +443,5 @@ test_ordered_copy_then_rsync
 test_rsync_pass_moves_no_data
 test_lost_connection_resumes_after_the_last_chunk
 test_next_run_resumes_and_applies_deletions
+test_read_errors_are_reported
 test_fallbacks

@@ -30,6 +30,10 @@
 # reached the end of the tree, and "KVS-ORDER unsupported <reason>" with
 # status 3, before anything is sent, when this server cannot give the
 # order (no block map on the filesystem of the first chunk, no GNU tar).
+# "KVS-ORDER unread <hex path>" comes as soon as tar fails to read a file it
+# already began to its end: the archive holds that file completed with
+# zeros, under the size and modification time it had, so the copy must not
+# be kept.
 use strict;
 use warnings;
 no warnings 'recursion';
@@ -228,8 +232,31 @@ my @order = sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @chunk;
 # Files that vanish or turn unreadable on the live site are left to the
 # rsync pass: --ignore-failed-read keeps the archive going. The posix
 # format keeps the modification times to the nanosecond, as rsync does.
-open my $tar, '|-', 'tar', '-C', $root, '--no-recursion', '--dereference', '--null', '--no-unquote',
-    '--ignore-failed-read', '--format=posix', '-T', '-', '-cf', '-' or die "cannot start tar: $!\n";
+# The messages of tar go through a child that reports, as they come, the
+# files tar completed with zeros. After a bad sector, tar says that the
+# file shrank when the read that met it returned the bytes before it.
+my $messages;
+my $relay = open $messages, '|-';
+defined $relay or die "cannot relay the messages of tar: $!\n";
+if (!$relay) {
+    my %escapes = (n => "\n", t => "\t", a => "\a", b => "\b", f => "\f", r => "\r", v => "\x0b");
+    close STDOUT;
+    while (my $message = <STDIN>) {
+        print STDERR $message;
+        next unless $message =~ m{^[^:]*: \./(.+?): (?:(?:Warning: )?Read error at byte |File shrank by )};
+        my $name = $1;
+        $name =~ s{\\(?:([0-7]{3})|(.))}{defined $1 ? chr(oct $1) : ($escapes{$2} // $2)}ge;
+        print STDERR 'KVS-ORDER unread ' . unpack('H*', $name) . "\n";
+    }
+    exit 0;
+}
+open my $stderr, '>&', \*STDERR or die "cannot keep the standard error: $!\n";
+open STDERR, '>&', $messages or die "cannot relay the messages of tar: $!\n";
+my $started = open my $tar, '|-', 'tar', '-C', $root, '--no-recursion', '--dereference', '--null', '--no-unquote',
+    '--quoting-style=escape', '--ignore-failed-read', '--format=posix', '-T', '-', '-cf', '-';
+my $tar_error = $!;
+open STDERR, '>&', $stderr;
+die "cannot start tar: $tar_error\n" unless $started;
 # The final rsync preserves modes already set at the destination. Include
 # the parent directory entries so tar does not invent their permissions.
 # Never include the site root, which stays private until initialization.
@@ -245,12 +272,14 @@ for my $entry (@order) {
     print {$tar} "./$entry->[2]\0";
 }
 close $tar;
-if ($? & 127) {
-    print STDERR 'tar stopped by signal ' . ($? & 127) . "\n";
+my $status = $?;
+close $messages;
+if ($status & 127) {
+    print STDERR 'tar stopped by signal ' . ($status & 127) . "\n";
     exit 1;
 }
-if (($? >> 8) > 1) {
-    print STDERR 'tar failed with status ' . ($? >> 8) . "\n";
+if (($status >> 8) > 1) {
+    print STDERR 'tar failed with status ' . ($status >> 8) . "\n";
     exit 1;
 }
 printf STDERR "KVS-ORDER chunk %d %.0f %s\n", scalar @chunk, $chunk_bytes, unpack('H*', $last);

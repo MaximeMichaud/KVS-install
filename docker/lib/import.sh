@@ -3801,6 +3801,22 @@ import_ordered_copy_path() {
     printf '%b' "$(printf '%s' "$1" | sed 's/../\\x&/g')" | tr '\000-\037\177' '?'
 }
 
+# import_ordered_copy_drop_unread <messages of the walker> <destination>
+# The old server's tar completes a file it cannot read to its end (a bad
+# sector) with zeros, under its size and modification time there: the rsync
+# pass would take that copy for complete and say nothing. The files the
+# walker names go, so that the rsync reads them again and reports them.
+import_ordered_copy_drop_unread() {
+    local messages="$1" destination="$2" hex path
+
+    while read -r hex; do
+        [[ "$hex" =~ ^([0-9a-f]{2})+$ ]] || continue
+        printf -v path '%b' "$(printf '%s' "$hex" | sed 's/../\\x&/g')"
+        [[ "/$path/" != */../* ]] || continue
+        rm -f -- "$destination/$path" || return 1
+    done < <(sed -n 's/^KVS-ORDER unread //p' "$messages" 2>/dev/null)
+}
+
 # import_ordered_copy <walker> <site directory> <destination> <state file> <chunk files> <point> [patterns...]
 # The bulk of a transfer with one worker. The walker (import-ordered-copy.pl,
 # which perl on the old server reads from stdin; nothing is written there)
@@ -3830,7 +3846,7 @@ import_ordered_copy() (
     [[ "$retries" =~ ^[0-9]{1,3}$ ]] || retries=8
     [[ "$pause" =~ ^[0-9]{1,3}$ ]] || pause=15
     work=$(mktemp -d "${TMPDIR:-/var/tmp}/kvs-import-order.XXXXXX" 2>/dev/null || mktemp -d) || return 1
-    trap 'rm -rf -- "$work"' EXIT
+    trap 'import_ordered_copy_drop_unread "$work/walk.err" "$destination"; rm -rf -- "$work"' EXIT
     [ -n "$state" ] || state="$work/state"
     # The patterns and the point travel in hexadecimal: the shell of the
     # old server splits the command line.
@@ -3875,6 +3891,7 @@ import_ordered_copy() (
         fi
         grep -v '^KVS-ORDER ' "$work/walk.err" >&2 || true
         cat "$work/tar.err" >&2 || true
+        import_ordered_copy_drop_unread "$work/walk.err" "$destination" || return 1
         # Whatever the attempt unpacked counts as shown: the next one
         # stays there until it copies more.
         if [ -s "$work/count" ]; then
