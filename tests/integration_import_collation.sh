@@ -74,6 +74,10 @@ check_series() {
         "$image" >/dev/null ||
         { rm -rf "$init_dir"; fail "$series: the container did not start"; }
 
+    # Over TCP: the entrypoint replays the dump on a temporary server that
+    # listens on its socket alone. Over the socket the marker shows as soon as
+    # the replay ends, and the next query falls into that server's shutdown.
+    local client=(docker exec "$container" mariadb --protocol=tcp -h127.0.0.1 -uroot -p"$password" -N -s)
     local query='SELECT value FROM kvs.ktvs_options WHERE variable='"'KVS_INSTALL_IMPORT'"';'
     local marker=''
     for _ in $(seq 1 120); do
@@ -86,8 +90,7 @@ check_series() {
             rm -rf "$init_dir"
             fail "$series: the import replay aborted the container (the charset-only UNIQUE key collided)"
         fi
-        marker=$(docker exec "$container" mariadb -uroot -p"$password" -N -s \
-            -e "$query" 2>/dev/null || true)
+        marker=$("${client[@]}" -e "$query" 2>/dev/null || true)
         [ "$marker" = "$token" ] && break
         marker=''
         sleep 1
@@ -99,7 +102,7 @@ check_series() {
           fail "$series: the import never completed (no KVS_INSTALL_IMPORT marker)"; }
 
     local observed expected
-    observed=$(docker exec "$container" mariadb -uroot -p"$password" -N -s -e "
+    observed=$("${client[@]}" -e "
         SELECT GROUP_CONCAT(table_name, '=', table_collation ORDER BY table_name SEPARATOR ' ')
           FROM information_schema.tables
          WHERE table_schema='kvs' AND table_name IN ('ktvs_tags','ktvs_legacy');
