@@ -1828,6 +1828,7 @@ start_site() {
     validate_domain "$domain" || return 1
 
     local site_dir="${SITES_DIR}/${domain}"
+    local site_host=$domain use_www=false tls_mode=public
 
     lock_site_directory "$site_dir" || return 1
 
@@ -1967,9 +1968,21 @@ start_site() {
     if [ "$generated_admin_password" = true ]; then
         echo "The one-time admin password was shown above, before the initialization output."
     fi
+    # KVS builds its links from USE_WWW. A generated route that redirects that
+    # host to the other name turns every form it posts into a GET.
+    if [ "$(env_file_value "$site_dir/.env" USE_WWW)" = true ]; then
+        site_host="www.${domain}"
+        use_www=true
+    fi
+    case "$(sed -n '1,2p' "$route")" in
+        "# KVS Site: ${domain}"$'\n'"${site_host} {") ;;
+        "# KVS Site: ${domain}"$'\n'"${domain} {"|"# KVS Site: ${domain}"$'\n'"www.${domain} {")
+            if grep -Eq '^[[:space:]]*tls internal$' "$route"; then tls_mode=internal; fi
+            log_warn "The Caddy route of ${domain} does not serve ${site_host}, the address USE_WWW gives the site. Run ./site-manager.sh proxy-config ${domain} ${tls_mode} ${use_www}, then start again" ;;
+    esac
     echo ""
-    echo "Access your site at: https://${domain}"
-    echo "Admin panel: https://${domain}/admin/"
+    echo "Access your site at: https://${site_host}"
+    echo "Admin panel: https://${site_host}/admin/"
     echo "phpMyAdmin: Web access disabled by default"
 }
 

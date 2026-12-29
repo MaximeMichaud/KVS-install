@@ -187,4 +187,18 @@ for action in start stop; do
 done
 rm "$work/memcached"
 
+# USE_WWW in .env decides the site's own address, the route the redirect.
+reset
+bash "$manager" add one.example > "$work/out" 2>&1 || fail "add one.example"
+KVS_ADMIN_PASSWORD=fixture bash "$manager" start one.example > "$work/out" 2>&1 || fail "start"
+if grep -Fq proxy-config "$work/out"; then fail "start warned about a route that agrees"; fi
+sed -i 's/^USE_WWW=false$/USE_WWW=true/' "$sites/one.example/.env"
+KVS_ADMIN_PASSWORD=fixture bash "$manager" start one.example > "$work/out" 2>&1 || fail "start with USE_WWW=true"
+grep -Fq 'proxy-config one.example internal true' "$work/out" ||
+    fail "start did not say that the route redirects www, the site's address, to the other name"
+bash "$manager" proxy-config one.example internal true > "$work/out" 2>&1 || fail "proxy-config"
+KVS_ADMIN_PASSWORD=fixture bash "$manager" start one.example > "$work/out" 2>&1 || fail "start"
+if grep -Fq proxy-config "$work/out"; then fail "start warned after proxy-config"; fi
+grep -Fq 'https://www.one.example/admin/' "$work/out" || fail "start printed another address than the site's"
+
 echo "Multi-site isolation tests passed"
