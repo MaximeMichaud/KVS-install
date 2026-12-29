@@ -25,6 +25,7 @@ suites=(
     integration_origin_security.sh
     integration_docker_rewrite_order.sh
     integration_nginx_healthcheck.sh
+    integration_nginx_php_address.sh
     integration_internal_site_url.sh
     integration_nginx_import.sh
     integration_native_rewrite_order.sh

@@ -215,7 +215,11 @@ server {
         ${RESOLVER_LINE}
         # Only a script that exists: PHP-FPM runs nothing in its place.
         try_files $fastcgi_script_name =404;
-        fastcgi_pass ${PHP_FPM_UPSTREAM};
+        # Through a variable, so that the resolver above looks the name up
+        # again: a recreated PHP-FPM container can get another address, and
+        # a name written here is resolved only when nginx starts.
+        set $kvs_php_fpm ${PHP_FPM_UPSTREAM};
+        fastcgi_pass $kvs_php_fpm;
         fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
         include fastcgi_params;
         fastcgi_param HTTP_HOST $host;
@@ -262,7 +266,8 @@ server {
 
     location ~ ^/kvs_manticore_search_(videos|albums|searches)\.php$ {
         ${RESOLVER_LINE}
-        fastcgi_pass ${PHP_FPM_UPSTREAM};
+        set $kvs_php_fpm ${PHP_FPM_UPSTREAM};
+        fastcgi_pass $kvs_php_fpm;
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
         fastcgi_hide_header X-Powered-By;
