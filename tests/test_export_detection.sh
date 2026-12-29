@@ -315,6 +315,18 @@ test_a_link_to_nothing_on_the_contents_disk_stops_the_archive() {
     pass 'a link to nothing on the contents disk stops the archive'
 }
 
+# A limit written with a leading zero was taken, then broke the lines that
+# give a duration: bash reads 090 as an octal number.
+test_a_time_limit_with_a_leading_zero_is_a_decimal_number() {
+    local site="$TEST_DIR/limit"
+
+    make_site "$site"
+    run_export detect --size-timeout 090 "$site" || fail "detect must succeed: $(cat "$ERR")"
+    grep -Fq 'for at most 1m30s' "$ERR" || fail "090 seconds must be 1m30s: $(cat "$ERR")"
+    grep -Fq 'value too great' "$ERR" && fail "no shell error must show: $(cat "$ERR")"
+    pass 'a time limit with a leading zero is a decimal number'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
@@ -325,3 +337,4 @@ test_an_inclusion_below_an_excluded_path_is_not_called_copied
 test_a_search_root_that_is_a_link_is_followed
 test_a_file_the_disk_cannot_read_fails_the_archive
 test_a_link_to_nothing_on_the_contents_disk_stops_the_archive
+test_a_time_limit_with_a_leading_zero_is_a_decimal_number

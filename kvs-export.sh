@@ -462,6 +462,7 @@ kvs_elapsed() {
     local seconds="${1:-0}"
 
     kvs_is_number "$seconds" || seconds=0
+    seconds=$((10#$seconds))
     if [ "$seconds" -ge 3600 ]; then
         printf '%sh%02dm' "$((seconds / 3600))" "$(((seconds % 3600) / 60))"
     elif [ "$seconds" -ge 60 ]; then
