@@ -1410,7 +1410,8 @@ func Prune(dir string, keep int, keepPaths ...string) (removed []string, err err
 		return removed, err
 	}
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".part") {
+		archive, partial := strings.CutSuffix(e.Name(), ".part")
+		if e.IsDir() || !partial || !nameRe.MatchString(archive) {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())

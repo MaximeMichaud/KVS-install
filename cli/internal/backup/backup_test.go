@@ -1688,6 +1688,29 @@ func TestListLatestAndPrune(t *testing.T) {
 	}
 }
 
+// Another program may be copying a file into the directory under a name
+// that ends in .part, as file managers do: only the partial archives of
+// kvsctl are its own to remove.
+func TestPruneLeavesThePartialFilesOfOthers(t *testing.T) {
+	dir := t.TempDir()
+	own := filepath.Join(dir, "backup-0.2.0-20260501-101010.tar.part")
+	others := []string{filepath.Join(dir, "old-server.sql.gz.part"), filepath.Join(dir, "backup-of-the-old-server.tar.part")}
+	for _, path := range append([]string{own}, others...) {
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed, err := Prune(dir, 5)
+	if err != nil || !slices.Equal(removed, []string{own}) {
+		t.Errorf("removed %v, %v; want only %s", removed, err, own)
+	}
+	for _, path := range others {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("a file kvsctl did not write is gone: %v", err)
+		}
+	}
+}
+
 // Every archive named is kept, however old: the one a run just took and
 // the one a manual rollback of the installed version replays.
 func TestPruneKeepsEveryArchiveNamed(t *testing.T) {
