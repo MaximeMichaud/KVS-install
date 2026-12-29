@@ -180,10 +180,25 @@ function pendingFolder(string $store, string $pending): string
     return "$store/$folderId";
 }
 
+// A copy that cannot fit would first fill the filesystem of the volume, which
+// usually holds the database as well.
+function requireRoom(array $archives, string $old, string $dest): void
+{
+    $missing = 0;
+    foreach ($archives as $name) {
+        if (!file_exists("$dest/$name")) {
+            $missing += filesize("$old/$name");
+        }
+    }
+    requireState($missing === 0 || $missing <= disk_free_space($dest),
+        'Not enough space in the backup volume for a copy of the archives. Free some space, then retry.');
+}
+
 function copyArchives(array $archives, string $old, string $dest): void
 {
     checkDirectory($dest);
     dropUnfinished($dest, 'copy');
+    requireRoom($archives, $old, $dest);
     syncDirectory(dirname($dest));
     foreach ($archives as $name) {
         verifiedCopy("$old/$name", "$dest/$name");

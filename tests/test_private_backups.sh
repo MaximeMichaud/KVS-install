@@ -176,6 +176,32 @@ cp "$old/week 1.tar.gz" "$sandbox/original"
 refuse 'shorter original'
 grep -Fxq 'first part, second part' "$store/$id/week 1.tar.gz"
 
+# A copy that cannot fit stops before it fills the filesystem that the
+# database usually shares. The stub reports the room left in the volume.
+fresh
+printf '0123456789' > "$old/one.tar.gz"
+printf '0123456789' > "$old/two.tar.gz"
+cat > "$sandbox/room.php" <<'PHP'
+<?php
+function disk_free_space(string $dir): float {
+    return (float) getenv('ROOM');
+}
+PHP
+with_room() {
+    ROOM=$1 php -n -d disable_functions=disk_free_space -d auto_prepend_file="$sandbox/room.php" "${move[@]}"
+}
+if with_room 19 2> "$sandbox/error"; then
+    echo 'A move that cannot fit must stop.' >&2
+    exit 1
+fi
+grep -Fq 'Not enough space' "$sandbox/error"
+[ -z "$(find "$store" -name '*.tar.gz')" ]
+[ -f "$old/one.tar.gz" ] && [ -f "$old/two.tar.gz" ]
+# What an earlier run already copied needs no new room.
+cp -p "$old/one.tar.gz" "$store/$(cat "$store/.pending")/one.tar.gz"
+with_room 10
+[ "$(cat "$(folder)/two.tar.gz")" = 0123456789 ]
+
 # The step of the init image, which setup.sh runs while PHP can still write a
 # backup. The writer keeps its file open: what it writes after the removal of
 # the original would be lost, and the first part would pass for the archive.
