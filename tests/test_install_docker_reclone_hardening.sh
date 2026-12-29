@@ -1344,6 +1344,55 @@ test_rewritten_branch_keeps_the_files_the_setup_wrote() {
   (rewritten_branch_case "$temp_dir/branch" import-without-archive import-without-archive) || return 1
 }
 
+# A copy installed from a branch follows it, also when a later run does not
+# repeat KVS_INSTALL_BRANCH and cannot pull: a local edit is in the way
+# (edited), or the copy is cloned again (locked). It moves to main once the
+# branch is gone.
+test_a_branch_copy_stays_on_its_branch() {
+  local temp_dir upstream case_name install_dir expected
+  temp_dir=$(mktemp -d)
+  trap 'rm -rf "$temp_dir"' RETURN
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
+  export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+  unset KVS_INSTALL_BRANCH
+
+  # The upstream repository stands in for the one on GitHub.
+  git() {
+    case ${1:-} in
+      clone) command git clone -q --branch "$3" "$upstream" "${*: -1}" ;;
+      *) command git "${@/#https:*/$upstream}" ;;
+    esac
+  }
+  for case_name in edited locked gone; do
+    upstream="$temp_dir/$case_name/upstream"
+    install_dir="$temp_dir/$case_name/install"
+    export KVS_INSTALL_DIR="$install_dir" KVS_BACKUP_DIR="$temp_dir/$case_name/backup"
+    make_upstream "$upstream" main || return 1
+    command git -C "$upstream" checkout -q -b trial || return 1
+    command git clone -q --branch trial "$upstream" "$install_dir" || return 1
+    mkdir "$install_dir/docker/kvs-archive"
+    printf 'MARIADB_PASSWORD=secret\n' >"$install_dir/docker/.env"
+    python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w"); z.writestr("index.php", "archive\n"); z.close()' \
+      "$install_dir/docker/kvs-archive/KVS_7.0.2_[example.com].zip"
+    printf 'services: {kvs: {}}\n' >"$upstream/docker/docker-compose.yml"
+    command git -C "$upstream" commit -q -a -m second || return 1
+    expected=trial
+    case $case_name in
+      edited) printf 'services: {mine: {}}\n' >"$install_dir/docker/docker-compose.yml" ;;
+      locked) touch "$install_dir/.git/index.lock" ;;
+      gone)
+        expected=main
+        command git -C "$upstream" checkout -q main && command git -C "$upstream" branch -q -D trial || return 1
+        ;;
+    esac
+    (dockerInstall) >"$temp_dir/out" 2>&1 || fail "the update failed ($case_name): $(cat "$temp_dir/out")" || return 1
+    [[ "$(command git -C "$install_dir" branch --show-current)" == "$expected" &&
+      "$(command git -C "$install_dir" rev-parse HEAD)" == "$(command git -C "$upstream" rev-parse "$expected")" ]] ||
+      fail "the copy is on $(command git -C "$install_dir" branch --show-current), not on $expected ($case_name): $(cat "$temp_dir/out")" || return 1
+  done
+}
+
 # Neither a pull nor a checkout works in a copy whose git was killed (its
 # index.lock stays), that belongs to another user, or that is no checkout at
 # all (a release archive): it is cloned again. The new copy keeps what the
@@ -1661,6 +1710,7 @@ run_test "concurrent installers leave the active clone alone" test_concurrent_in
 run_test "unreachable remote keeps the installed copy" test_unreachable_remote_keeps_the_installed_copy || failures=$((failures + 1))
 run_test "successful re-clone replaces the copy and restores user data" test_successful_reclone_replaces_the_copy_and_restores_user_data || failures=$((failures + 1))
 run_test "rewritten branch keeps the files the setup wrote" test_rewritten_branch_keeps_the_files_the_setup_wrote || failures=$((failures + 1))
+run_test "a copy of a branch stays on it" test_a_branch_copy_stays_on_its_branch || failures=$((failures + 1))
 run_test "a new clone keeps the files added to the copy" test_reclone_keeps_the_files_added_to_the_copy || failures=$((failures + 1))
 run_test "an installation right below / is cloned again" test_reclone_right_below_the_root_directory || failures=$((failures + 1))
 run_test "the backup directory of the operator is left as it was" test_backup_directory_of_the_operator || failures=$((failures + 1))

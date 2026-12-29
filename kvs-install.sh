@@ -3667,11 +3667,30 @@ swap_kvs_install() {
   return 0
 }
 
+# branch_to_install <install dir> <remote>: prints the branch KVS_INSTALL_BRANCH
+# names, or else the one the copy is on, which a pull would have followed: a
+# run that does not repeat the variable must not move a site to other files.
+# It is main when the copy has none or when the remote does not have it, a
+# branch merged and deleted since.
+branch_to_install() {
+  local branch="${KVS_INSTALL_BRANCH:-}"
+  local status=0
+
+  if [[ -z "$branch" ]]; then
+    branch=$(git --git-dir="$1/.git" symbolic-ref --quiet --short HEAD 2>/dev/null)
+    if [[ -n "$branch" && "$branch" != main ]]; then
+      git -C "$1" --git-dir="$1/.git" ls-remote --exit-code --heads "$2" "refs/heads/$branch" >/dev/null || status=$?
+      ((status != 2)) || branch=main
+    fi
+  fi
+  printf '%s\n' "${branch:-main}"
+}
+
 # Clone the repository next to the installation directory and swap it in
 # only once the clone succeeded. A failed pull followed by a failed clone
 # (GitHub unreachable) must leave the Compose files of a running site in
-# place instead of deleting the directory first. The branch is main unless
-# KVS_INSTALL_BRANCH names another one. The .env and the archive saved in
+# place instead of deleting the directory first. The branch is the one of
+# the copy it replaces (branch_to_install). The .env and the archive saved in
 # the backup directory, when one is given, go into the new copy before it
 # replaces the old one: a new copy never stands without them.
 # shellcheck disable=SC2064  # Each trap holds the paths of this run, quoted.
@@ -3679,12 +3698,14 @@ clone_kvs_install() {
   local install_dir="$1"
   local backup_dir="${2:-}"
   local staging="${install_dir}.clone"
-  local branch="${KVS_INSTALL_BRANCH:-main}"
+  local repository=https://github.com/MaximeMichaud/KVS-install.git
+  local branch
   local quoted
   local status
 
   rm -rf "$staging" || return $?
-  git clone --branch "$branch" https://github.com/MaximeMichaud/KVS-install.git "$staging"
+  branch=$(branch_to_install "$install_dir" "$repository")
+  git clone --branch "$branch" "$repository" "$staging"
   status=$?
   if ((status != 0)); then
     rm -rf "$staging"
@@ -3733,9 +3754,10 @@ update_kvs_install() {
 # logs) without a move. Local edits of tracked files go, as with a new
 # clone; they are named first.
 reset_kvs_install() {
-  local branch="${KVS_INSTALL_BRANCH:-main}"
+  local branch
   local -a edited
 
+  branch=$(branch_to_install "$PWD" origin)
   git fetch origin "$branch" || return $?
   mapfile -t edited < <(git diff --name-only HEAD 2>/dev/null)
   if ((${#edited[@]} > 0)); then
