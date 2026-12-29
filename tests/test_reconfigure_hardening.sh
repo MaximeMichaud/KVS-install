@@ -612,6 +612,11 @@ case "${1:-}" in
         exit "$NEXT_STATUS"
         ;;
     exec)
+        # Nginx keeps restarting: Docker refuses every command in it.
+        if [ "${MOCK_NGINX_RESTARTING:-false}" = true ] && [[ "$joined" == *' kvs-nginx '* ]]; then
+            printf '%s\n' 'Error response from daemon: Container kvs-nginx is restarting, wait until the container is running' >&2
+            exit 1
+        fi
         if [[ "$joined" == *' KVS_TLS_HOST='* ]]; then
             exit "${MOCK_TLS_VERIFY_STATUS:-0}"
         fi
@@ -1395,6 +1400,17 @@ assert_not_contains "$LAST_DIR/output.log" 'Reconfiguration Complete' \
     "a stale certificate from the wrong provider reported success"
 
 # ACME renewal skips are accepted only for the exact status and markers.
+# A certificate the script could not look at is not a missing one: forcing an
+# issuance on every retry would use up the limits of the authority.
+create_fixture nginx-restarting
+run_case nginx-restarting MOCK_NGINX_RESTARTING=true \
+    MOCK_ACME_API='https://acme-v02.api.letsencrypt.org/directory'
+assert_failure "Nginx that keeps restarting"
+assert_not_contains "$LAST_DIR/docker.calls" 'acme.sh --issue' \
+    "a certificate was requested although Nginx could not be checked"
+assert_contains "$LAST_DIR/output.log" 'docker logs kvs-nginx' \
+    "the Nginx failure was not explained"
+
 create_fixture acme-skip
 run_case acme-skip \
     MOCK_ACME_API=https://acme-v02.api.letsencrypt.org/directory \

@@ -1498,6 +1498,18 @@ nginx_certificate_matches_provider() {
         "$NGINX_CONTAINER" sh -c "$(nginx_certificate_check_script)" >/dev/null 2>&1
 }
 
+# Whether the check above can run at all: it fails the same way on a missing
+# certificate and on an Nginx that keeps restarting or cannot read its files.
+nginx_certificate_can_be_checked() {
+    docker exec -e KVS_CERT_DOMAIN="$DOMAIN" "$NGINX_CONTAINER" sh -c '
+        openssl version >/dev/null || exit 1
+        for name in cert.pem key.pem; do
+            path=/etc/nginx/ssl/${KVS_CERT_DOMAIN}/$name
+            [ ! -e "$path" ] || cat "$path" >/dev/null || exit 1
+        done
+    '
+}
+
 prepare_self_signed_certificate() {
     local certificate_san="DNS:${DOMAIN}"
 
@@ -1722,6 +1734,11 @@ issue_and_install_public_certificate() {
         force_issuance=true
     fi
     if ! nginx_certificate_matches_provider "$SSL_PROVIDER"; then
+        if ! nginx_certificate_can_be_checked; then
+            echo -e "${RED}ERROR: Could not check the certificate Nginx serves, no new one was requested${NC}"
+            echo "See: docker logs ${NGINX_CONTAINER}"
+            return 1
+        fi
         force_issuance=true
     fi
     if [ "$force_issuance" = true ]; then

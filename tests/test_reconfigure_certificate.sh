@@ -26,13 +26,30 @@ docker() (
     shift
     sh -c "${script//\/etc\/nginx\/ssl/$work\/ssl}" "$@"
 )
-eval "$(sed -n '/^nginx_certificate_check_script() {/,/^}/p; /^nginx_certificate_matches_provider() {/,/^}/p; /^prepare_self_signed_certificate() {/,/^}/p' "$root/docker/reconfigure.sh")"
+eval "$(sed -n '/^nginx_certificate_check_script() {/,/^}/p; /^nginx_certificate_matches_provider() {/,/^}/p; /^nginx_certificate_can_be_checked() {/,/^}/p; /^prepare_self_signed_certificate() {/,/^}/p' "$root/docker/reconfigure.sh")"
 openssl req -x509 -nodes -days 2 -newkey rsa:2048 -subj "/CN=$DOMAIN" \
     -addext "subjectAltName=DNS:$DOMAIN,DNS:www.$DOMAIN" -addext 'basicConstraints=critical,CA:TRUE' \
     -keyout "$work/cache/key.pem" -out "$work/cache/cert.pem" >/dev/null 2>&1
 ln "$work/cache/key.pem" "$live/key.pem"
 ln -s "$work/cache/cert.pem" "$live/cert.pem"
 ! nginx_certificate_matches_provider selfsigned || { echo 'FAIL: accepted signing certificate'; exit 1; }
+# A replaceable certificate can be read, whatever it holds. Only a file that
+# cannot be read, or a missing openssl, leaves the question open.
+nginx_certificate_can_be_checked || { echo 'FAIL: readable certificate'; exit 1; }
+mkdir "$work/kept"
+mv "$live/"*.pem "$work/kept/"
+nginx_certificate_can_be_checked || { echo 'FAIL: missing certificate'; exit 1; }
+echo damaged > "$live/cert.pem"
+nginx_certificate_can_be_checked || { echo 'FAIL: damaged certificate'; exit 1; }
+rm "$live/cert.pem"
+mkdir "$live/cert.pem" # Reading it fails for root too.
+! nginx_certificate_can_be_checked 2>/dev/null || { echo 'FAIL: unreadable certificate'; exit 1; }
+rmdir "$live/cert.pem"
+printf '#!/bin/sh\nexit 127\n' > "$work/bin/openssl"
+chmod +x "$work/bin/openssl"
+! nginx_certificate_can_be_checked || { echo 'FAIL: openssl does not run'; exit 1; }
+rm "$work/bin/openssl"
+mv "$work/kept/"*.pem "$live/"
 cat > "$work/bin/mv" <<'STUB'
 #!/bin/sh
 if [ "${FAIL_RENAME:-}" = yes ] && [ "$3" = "$live/cert.pem" ]; then exit 1; fi
