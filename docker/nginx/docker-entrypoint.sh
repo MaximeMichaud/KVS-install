@@ -204,15 +204,29 @@ generate_self_signed_pair() (
     echo "Self-signed certificate generated for ${DOMAIN}"
 )
 
-# A self-signed pair that may sign other certificates can be one an operator
-# put there: keep it, the key included, before generating a new one.
+# A certificate issued by a CA whose names or dates do not suit this site (a
+# wildcard, one more name, an expired one): its key may exist nowhere else.
+certificate_pair_is_issued() {
+    [ -s "${SSL_DIR}/key.pem" ] || return 1
+    issued_subject=$(
+        openssl x509 -in "${SSL_DIR}/cert.pem" -noout -subject -nameopt RFC2253 2>/dev/null
+    ) || return 1
+    issued_issuer=$(
+        openssl x509 -in "${SSL_DIR}/cert.pem" -noout -issuer -nameopt RFC2253 2>/dev/null
+    ) || return 1
+    [ "${issued_subject#subject=}" != "${issued_issuer#issuer=}" ]
+}
+
+# keep_replaced_pair <reason>: a self-signed pair that may sign other
+# certificates, or a CA-issued one this site cannot use, can be one an
+# operator put there: keep it, the key included, before generating a new one.
 keep_replaced_pair() (
     replaced_suffix="replaced-$(date -u +%Y%m%dT%H%M%SZ)"
     umask 077
     cp -p "${SSL_DIR}/key.pem" "${SSL_DIR}/key.pem.${replaced_suffix}" || exit 1
     chmod 600 "${SSL_DIR}/key.pem.${replaced_suffix}" || exit 1
     cp -p "${SSL_DIR}/cert.pem" "${SSL_DIR}/cert.pem.${replaced_suffix}" || exit 1
-    echo "The self-signed certificate may sign other certificates, which PHP and cron would then trust; keeping it as cert.pem.${replaced_suffix} and key.pem.${replaced_suffix}. To serve a certificate of your own, use one issued by your own CA and mount that CA's public .crt in PHP and cron (docker/SECURITY.md). Generating a new self-signed certificate..."
+    echo "$1; keeping it as cert.pem.${replaced_suffix} and key.pem.${replaced_suffix}. To serve a certificate of your own, use one issued by your own CA and mount that CA's public .crt in PHP and cron (docker/SECURITY.md). Generating a new self-signed certificate..."
 )
 
 # Generate self-signed cert if not exists (fallback until ACME runs)
@@ -221,7 +235,9 @@ if [ "$SSL_PROVIDER" != "none" ]; then
     SSL_DIR="/etc/nginx/ssl/${DOMAIN}"
     if ! certificate_pair_is_valid; then
         if [ "$certificate_pair_signs_others" = true ]; then
-            keep_replaced_pair
+            keep_replaced_pair "The self-signed certificate may sign other certificates, which PHP and cron would then trust"
+        elif certificate_pair_is_issued; then
+            keep_replaced_pair "The certificate is not in its validity period, does not match its key, or does not name exactly ${PUBLIC_SERVER_NAMES}"
         else
             echo "SSL certificate pair is missing, invalid, or mismatched; generating a self-signed certificate..."
         fi

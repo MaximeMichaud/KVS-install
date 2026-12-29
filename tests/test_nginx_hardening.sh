@@ -334,6 +334,19 @@ printf '%s\n' 'basicConstraints=critical,CA:TRUE' \
     -CA "${TEST_DIR}/fixtures/fixture-ca/cert.pem" -CAkey "${TEST_DIR}/fixtures/fixture-ca/key.pem" \
     -extfile "${TEST_DIR}/fixtures/ca-issued/extensions.cnf" \
     -out "${TEST_DIR}/fixtures/ca-issued/cert.pem" >/dev/null 2>&1
+# What a CA issues for a whole zone, a Cloudflare origin certificate for
+# instance: the names are not the exact set this entrypoint asks for.
+mkdir -p "${TEST_DIR}/fixtures/ca-wildcard"
+printf '%s\n' 'basicConstraints=critical,CA:FALSE' \
+    'subjectAltName=DNS:*.example.com,DNS:example.com' > "${TEST_DIR}/fixtures/ca-wildcard/extensions.cnf"
+"$REAL_OPENSSL" req -new -nodes -newkey rsa:1024 -subj '/CN=Origin Certificate' \
+    -keyout "${TEST_DIR}/fixtures/ca-wildcard/key.pem" \
+    -out "${TEST_DIR}/fixtures/ca-wildcard/request.pem" >/dev/null 2>&1
+"$REAL_OPENSSL" x509 -req -days 1 -set_serial 3 \
+    -in "${TEST_DIR}/fixtures/ca-wildcard/request.pem" \
+    -CA "${TEST_DIR}/fixtures/fixture-ca/cert.pem" -CAkey "${TEST_DIR}/fixtures/fixture-ca/key.pem" \
+    -extfile "${TEST_DIR}/fixtures/ca-wildcard/extensions.cnf" \
+    -out "${TEST_DIR}/fixtures/ca-wildcard/cert.pem" >/dev/null 2>&1
 generate_timed_fixture_pair expired example.com 20000101000000Z 20000102000000Z
 generate_timed_fixture_pair future example.com \
     "$(date -u -d '+1 day' +%Y%m%d%H%M%SZ)" \
@@ -498,7 +511,7 @@ run_certificate_case() {
             cp "${TEST_DIR}/fixtures/future/cert.pem" "${ssl_dir}/cert.pem"
             cp "${TEST_DIR}/fixtures/future/key.pem" "${ssl_dir}/key.pem"
             ;;
-        ca-true|cert-sign|bare|ca-issued)
+        ca-true|cert-sign|bare|ca-issued|ca-wildcard)
             cp "${TEST_DIR}/fixtures/${initial_state}/cert.pem" "${ssl_dir}/cert.pem"
             cp "${TEST_DIR}/fixtures/${initial_state}/key.pem" "${ssl_dir}/key.pem"
             # As an operator may have left it: the copy it keeps is 600 still.
@@ -517,11 +530,13 @@ run_certificate_case() {
     # cron trust: one that may sign others is replaced, and kept next to the
     # new one as an operator may have put it there. A CA-issued one is never
     # published, and no other provider replaces it.
+    # A CA-issued one this entrypoint refuses is kept the same way: its key may
+    # exist nowhere else.
     case "${initial_state}:${provider}" in
-        ca-true:selfsigned|cert-sign:selfsigned|bare:selfsigned)
+        ca-true:selfsigned|cert-sign:selfsigned|bare:selfsigned|ca-wildcard:*)
             [ "$(sha256sum "${ssl_dir}/cert.pem")" != "$before_cert" ] &&
                 [ "$(sha256sum "${ssl_dir}/key.pem")" != "$before_key" ] ||
-                fail "${name}: a self-signed pair that may sign certificates was kept"
+                fail "${name}: a pair the entrypoint refuses was kept in use"
             [ "$("$REAL_OPENSSL" x509 -in "${ssl_dir}/cert.pem" -noout -ext basicConstraints | sed '1d' | tr -d ' ')" = CA:FALSE ] ||
                 fail "${name}: the replacement does not say CA:FALSE"
             "$REAL_OPENSSL" x509 -in "${ssl_dir}/cert.pem" -noout -purpose |
@@ -543,7 +558,7 @@ run_certificate_case() {
         *)
             replaced_files=("${ssl_dir}"/*.replaced-*)
             [ ! -e "${replaced_files[0]}" ] ||
-                fail "${name}: a pair was kept as replaced although it could not sign certificates"
+                fail "${name}: a pair of no use to anyone was kept as replaced"
             ;;&
         ca-true:*|cert-sign:*|bare:*|ca-issued:*)
             [ "$(sha256sum "${ssl_dir}/cert.pem")" = "$before_cert" ] &&
@@ -833,6 +848,8 @@ run_certificate_case bare bare
 run_certificate_case bare-letsencrypt bare letsencrypt
 run_certificate_case ca-true-letsencrypt ca-true letsencrypt
 run_certificate_case ca-issued ca-issued
+run_certificate_case ca-wildcard ca-wildcard
+run_certificate_case ca-wildcard-letsencrypt ca-wildcard letsencrypt
 run_public_port_case
 assert_template_renders_with_older_entrypoints
 assert_invalid_public_port 0

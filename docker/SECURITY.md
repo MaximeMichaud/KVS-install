@@ -319,6 +319,12 @@ If direct ACME issuance is pending, PHP and cron can start before NGINX
 publishes its fallback leaf. They install that leaf when it passes the same
 checks and remove its trust when NGINX publishes the issued certificate.
 
+At startup NGINX uses a certificate issued by a CA only when it is valid,
+matches its key and names exactly the site: `example.com` and
+`www.example.com`, or the single name of a subdomain. It keeps any other one,
+such as a wildcard, next to the self-signed pair it generates, under the same
+`.replaced-<time>` names, and says so in its log.
+
 A retained CA-issued certificate keeps using the normal CA store. To use a
 private development CA, explicitly mount its public `.crt` file under
 `/usr/local/share/ca-certificates/` in both PHP and cron; startup loads it as
