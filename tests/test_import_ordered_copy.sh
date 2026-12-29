@@ -123,7 +123,8 @@ same_tree() {
 # A fake ssh: ssh's calling convention, the command run here by bash -c,
 # each command line logged. FAKE_SSH_DROP=<n> cuts the stream of the nth
 # chunk session after FAKE_SSH_DROP_BYTES bytes and ends it as a lost
-# connection does; FAKE_SSH_NO_PERL plays an old server without perl and
+# connection does, and FAKE_SSH_DROP_RSYNC=<n> the nth rsync session;
+# FAKE_SSH_NO_PERL plays an old server without perl,
 # FAKE_SSH_PRELOAD loads a library into the programs of the old server, and
 # FAKE_SSH_TAR_OPTIONS gives options to its tar.
 mkdir -p "$TEST_DIR/bin"
@@ -149,6 +150,13 @@ case "$*" in
     *'perl - chunk '*)
         if [ "$(grep -c 'perl - chunk ' "$FAKE_SSH_LOG")" = "${FAKE_SSH_DROP:-0}" ]; then
             bash -c "$*" | head -c "${FAKE_SSH_DROP_BYTES:-20000}"
+            exit 255
+        fi
+        ;;
+    *' --server '*)
+        echo session >> "$FAKE_SSH_LOG.rsync"
+        if [ "$(wc -l < "$FAKE_SSH_LOG.rsync")" -eq "${FAKE_SSH_DROP_RSYNC:-0}" ]; then
+            bash -c "echo \$\$ > '$FAKE_SSH_LOG.pid'; exec $*" | { dd bs=64k count=3000000 iflag=count_bytes status=none; kill -KILL "$(cat "$FAKE_SSH_LOG.pid")"; }
             exit 255
         fi
         ;;
@@ -376,6 +384,28 @@ test_excluded_names_are_literal() {
     pass "an excluded name with brackets, a backslash or an asterisk stays behind"
 }
 
+# rsync keeps what it received of a file whose transfer was cut, and never
+# deletes that part itself: the file can be gone from the old server since.
+test_partial_files_do_not_outlive_the_mirror() {
+    local destination="$TEST_DIR/dest-partial" site="$TEST_DIR/partial" status
+
+    mkdir -p "$site/videos"
+    head -c 6000000 /dev/urandom > "$site/videos/gone.mp4"
+    printf 'site' > "$site/videos/kept.jpg"
+    age_tree "$site"
+    : > "$FAKE_SSH_LOG.rsync"
+    # The first rsync session counts, the second one copies.
+    status=$(SITE=$site run_import "$destination" "$TEST_DIR/partial.out" IMPORT_TRANSFER_ORDER=name IMPORT_TRANSFER_RETRIES=0 FAKE_SSH_DROP_RSYNC=2)
+    [ "$status" -ne 0 ] || fail "the cut transfer must fail: $(cat "$TEST_DIR/partial.out")"
+    [ -s "$destination/videos/.rsync-partial/gone.mp4" ] || fail "a failed transfer keeps the part it received for the next run: $(find "$destination")"
+    rm -f "$site/videos/gone.mp4"
+    status=$(SITE=$site run_import "$destination" "$TEST_DIR/partial.out" IMPORT_TRANSFER_ORDER=name)
+    [ "$status" -eq 0 ] || fail "the next run failed with status $status: $(cat "$TEST_DIR/partial.out")"
+    [ "$(cd "$destination" && find . -mindepth 1 | LC_ALL=C sort)" = "$(printf '%s\n' ./videos ./videos/kept.jpg)" ] ||
+        fail "the part of a file deleted on the old server stayed: $(cd "$destination" && find . -type f)"
+    pass "the part of a file deleted on the old server goes with the complete mirror"
+}
+
 # A bad sector on the old server: tar completes the file with zeros, under
 # its real size and time, which the rsync pass takes for a complete copy.
 # The preloaded read() fails past the first 20 kB of the *.damaged files,
@@ -516,6 +546,7 @@ test_rsync_pass_moves_no_data
 test_lost_connection_resumes_after_the_last_chunk
 test_next_run_resumes_and_applies_deletions
 test_excluded_names_are_literal
+test_partial_files_do_not_outlive_the_mirror
 test_read_errors_are_reported
 test_tar_stream_reports_read_errors
 test_fallbacks

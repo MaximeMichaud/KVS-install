@@ -4411,6 +4411,11 @@ import_remote_files() (
                     IFS=$'\t' read -r _ _ site_files site_bytes site_entries <<< "$totals"
                     import_count_save "$destination" "$scope" "$site_entries" "$site_files" "$site_bytes"
                 fi
+                # rsync never deletes its partial directories: the part of a
+                # file cut in an earlier run and gone from the old server
+                # since would stay in the site.
+                find "$destination/" -type d -name .rsync-partial -prune -exec rm -rf -- {} + ||
+                    echo "  WARNING: parts of files an interrupted transfer left could not be removed (.rsync-partial directories in $destination)." >&2
                 ;;
         esac
         case "$status" in
