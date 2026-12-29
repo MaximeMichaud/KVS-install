@@ -103,3 +103,35 @@ echo "PASS: the previous stable release is the highest version, not the last one
 repo branch 27.11.11 HEAD^
 expect 27.11.11 "27.11.10..27.11.11"
 echo "PASS: a branch with the release name does not affect the notes"
+
+# A run that fails once images are pushed leaves its tag, and the next patch
+# is released instead (docs/releasing.md, When a run fails). Nobody received
+# the failed version, so its commits belong to the notes of that patch. The
+# manifest of the latest release tells the tags that were published.
+expect_published() {
+    local tag=$1 want=$2 previous=$3 got
+    [ -z "$want" ] || want="refs/tags/${want%%..*}..refs/tags/${want##*..}"
+    got=$(cd "$TEST_DIR/repo" && "$SCRIPT" "$tag" "$previous" 2>&1) ||
+        fail "the range of $tag after $previous could not be read: $got"
+    [ "$got" = "value=$want" ] ||
+        fail "the range of $tag after $previous is '$got', expected 'value=$want'"
+}
+published="$TEST_DIR/previous.json"
+echo '{"releases":[{"version":"27.11.11"},{"version":"27.11.10"}]}' > "$published"
+release 28.1.0
+release 28.1.1-rc1
+release 28.1.1
+expect_published 28.1.0 "27.11.11..28.1.0" "$published"
+expect_published 28.1.1-rc1 "27.11.11..28.1.1-rc1" "$published"
+expect_published 28.1.1 "27.11.11..28.1.1" "$published"
+echo '{"releases":[{"version":"28.1.0"},{"version":"27.11.11"}]}' > "$published"
+expect_published 28.1.1 "28.1.0..28.1.1" "$published"
+# No manifest: no stable release is out yet, whatever tags exist.
+expect_published 28.1.1 "" "$TEST_DIR/none.json"
+echo '<html></html>' > "$published"
+if (cd "$TEST_DIR/repo" && "$SCRIPT" 28.1.1 "$published") > "$TEST_DIR/out.log" 2>&1; then
+    fail "a file that is no manifest was read: $(cat "$TEST_DIR/out.log")"
+fi
+grep -Fq "is not a manifest" "$TEST_DIR/out.log" ||
+    fail "the refusal does not name the manifest: $(cat "$TEST_DIR/out.log")"
+echo "PASS: a stable tag that was never published does not start the range"

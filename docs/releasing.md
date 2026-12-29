@@ -348,7 +348,9 @@ since the previous stable release, grouped by type, breaking changes first. A
 candidate and the release it leads to cover the same span, so the notes of
 `26.11.0-rc2` and of `26.11.0` both start at the last `26.10` release, and a
 tag pushed later never changes the notes of an earlier run started again.
-The first stable release lists the whole history.
+A version whose run failed was never released, although its tag stays: the
+notes of the next patch start before it and list its commits too. The first
+stable release lists the whole history.
 
 The manifest only carries the line of `NOTES`, the highlights, and a link to
 the release page, because `kvsctl` downloads it at every check.

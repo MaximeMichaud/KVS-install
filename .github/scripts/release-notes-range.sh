@@ -2,7 +2,7 @@
 #
 # Print the git range the release notes of a tag cover, for git-cliff.
 #
-#   release-notes-range.sh <tag>
+#   release-notes-range.sh <tag> [previous-manifest]
 #
 # Prints "value=refs/tags/<previous stable tag>..refs/tags/<tag>" for $GITHUB_OUTPUT, or
 # "value=" when no stable release came before <tag>, in which case the notes
@@ -18,6 +18,15 @@
 # --unreleased look at every tag of the repository, so they describe the
 # wrong commits once a newer tag exists, for instance when an old run is
 # started again.
+#
+# A tag is not a release yet: a run that fails once images are pushed leaves
+# its tag, and the next patch is released instead (docs/releasing.md, When a
+# run fails). Nobody received the failed version, so its commits belong to
+# the notes of that patch. <previous-manifest> is the file verify-manifest.sh
+# writes, the signed list of every stable release published so far: with it,
+# only a tag it lists starts the range. A file that does not exist means no
+# stable release is out yet, as for release-previous.sh. Without the
+# argument, every stable tag counts.
 
 set -euo pipefail
 
@@ -26,9 +35,10 @@ die() {
     exit 1
 }
 
-[ $# -eq 1 ] || die "usage: release-notes-range.sh <tag>"
+[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: release-notes-range.sh <tag> [previous-manifest]"
 
 tag=$1
+manifest=${2:-}
 ref=refs/tags/$tag
 git rev-parse --verify --quiet "${ref}^{commit}" >/dev/null ||
     die "$tag is not a tag of this repository"
@@ -50,9 +60,19 @@ older() {
     return 1
 }
 
+# The published versions, one per line between newlines.
+published=$'\n'
+if [ -n "$manifest" ] && [ -e "$manifest" ]; then
+    command -v jq >/dev/null 2>&1 || die "jq is required"
+    versions=$(jq -er '.releases | arrays | .[].version' "$manifest" 2>/dev/null) ||
+        die "$manifest is not a manifest"
+    published+=${versions}$'\n'
+fi
+
 previous=$(
     git tag --merged "$ref" --list '[0-9]*' | while IFS= read -r candidate; do
         [[ "$candidate" =~ ^([0-9]{2})\.([0-9]+)\.([0-9]+)$ ]] || continue
+        [ -z "$manifest" ] || [[ "$published" == *$'\n'"$candidate"$'\n'* ]] || continue
         if older "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"; then
             printf '%s\n' "$candidate"
         fi

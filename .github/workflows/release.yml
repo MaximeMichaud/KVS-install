@@ -105,14 +105,16 @@ jobs:
           echo "value=ghcr.io/${lower}" >> "$GITHUB_OUTPUT"
 
       # The notes cover everything since the previous stable release, for a
-      # candidate and for the release it leads to alike. Both values were
+      # candidate and for the release it leads to alike. The verified
+      # manifest tells which tags were released: one left by a failed run was
+      # not, and its commits belong to the notes. Both values were
       # checked by the scripts that print them, so they are safe to splice
       # into the arguments of git-cliff.
       - name: the range of the release notes
         id: range
         env:
           TAG: ${{ steps.version.outputs.tag }}
-        run: ./.github/scripts/release-notes-range.sh "$TAG" >> "$GITHUB_OUTPUT"
+        run: ./.github/scripts/release-notes-range.sh "$TAG" "${RUNNER_TEMP}/previous.json" >> "$GITHUB_OUTPUT"
 
       - name: release notes
         env:

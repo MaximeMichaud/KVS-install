@@ -327,7 +327,11 @@ has "$RELEASE" 'rm -f "${RUNNER_TEMP}/release.key" "${RUNNER_TEMP}/release-next.
 holds "$release" "all tags must share a queue separate from branches and let active runs finish" \
     '.concurrency.group == "${{ github.ref_type == '"'"'tag'"'"' && '"'"'release'"'"' || '"'"'release-branch'"'"' }}" and .concurrency["cancel-in-progress"] == false'
 has "$RELEASE" '--ignore-tags . --strip header' "the notes must be one section"
-has "$RELEASE" './.github/scripts/release-notes-range.sh "$TAG"' "the notes must start at the previous stable release"
+holds "$release" "the notes must start at the previous published release, read from the verified manifest" \
+    '.jobs.prepare.steps | (map(.name == "the previous manifest") | index(true)) as $previous
+        | (map(.id == "range" and .run == $run) | index(true)) as $range
+        | $previous != null and $range != null and $previous < $range' \
+    --arg run './.github/scripts/release-notes-range.sh "$TAG" "${RUNNER_TEMP}/previous.json" >> "$GITHUB_OUTPUT"'
 # The earlier action fetched its binary before reviewed notes could be selected.
 holds "$release" "only the verified fallback may install git-cliff" \
     'all(.jobs.prepare.steps[]; (.uses // "" | startswith("orhun/git-cliff-action@") | not))'
