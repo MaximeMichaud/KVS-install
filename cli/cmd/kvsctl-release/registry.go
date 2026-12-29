@@ -272,7 +272,22 @@ func brokenConnection(err error) bool {
 	if errors.As(err, &timeout) && timeout.Timeout() {
 		return true
 	}
-	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
+	var stream streamError
+	return errors.As(err, &stream) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
+}
+
+// streamError is an answer the other side reset over HTTP/2, which GHCR and
+// Docker Hub speak: the connection stays, so no other error says it. The
+// type of net/http is not exported, and its As method fills any struct of
+// these fields.
+type streamError struct {
+	StreamID uint32
+	Code     uint32
+	Cause    error
+}
+
+func (e streamError) Error() string {
+	return fmt.Sprintf("HTTP/2 stream %d reset with code %d", e.StreamID, e.Code)
 }
 
 // parseRetryAfter reads a Retry-After header: seconds, or an HTTP date.

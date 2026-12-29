@@ -92,6 +92,46 @@ func TestRegistryGivesUpAfterTheAttempts(t *testing.T) {
 	}
 }
 
+// GHCR and Docker Hub answer over HTTP/2, where a dropped answer is a reset
+// of its stream instead of a closed connection: it is read again the same.
+func TestRegistryRetriesABrokenAnswer(t *testing.T) {
+	for _, http2 := range []bool{false, true} {
+		for _, headersFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("http2=%v headers=%v", http2, headersFirst), func(t *testing.T) {
+				waits := recordSleeps(t)
+				var reads atomic.Int32
+				registry := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if reads.Add(1) == 1 {
+						if headersFirst {
+							w.Header().Set("Content-Length", "1000")
+							w.WriteHeader(http.StatusOK)
+							w.(http.Flusher).Flush()
+						}
+						panic(http.ErrAbortHandler)
+					}
+					if (r.ProtoMajor == 2) != http2 {
+						t.Errorf("the registry was read over %s", r.Proto)
+					}
+					fmt.Fprint(w, "{}")
+				}))
+				registry.EnableHTTP2 = http2
+				registry.StartTLS()
+				defer registry.Close()
+				defer func(saved http.RoundTripper) { http.DefaultTransport = saved }(http.DefaultTransport)
+				http.DefaultTransport = registry.Client().Transport
+
+				body, _, err := registryGet(registry.URL+"/v2/library/mariadb/manifests/11.8.9", "application/json")
+				if err != nil {
+					t.Fatalf("an answer cut once must not stop the read: %v", err)
+				}
+				if string(body) != "{}" || reads.Load() != 2 || len(*waits) != 1 {
+					t.Errorf("body %q after %d reads and the pauses %v, want {} after 2 reads and one pause", body, reads.Load(), *waits)
+				}
+			})
+		}
+	}
+}
+
 // A refusal is no passing condition: it is reported at once.
 func TestRegistryDoesNotRetryARefusal(t *testing.T) {
 	waits := recordSleeps(t)
