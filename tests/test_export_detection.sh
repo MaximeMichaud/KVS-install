@@ -293,6 +293,28 @@ C
     pass 'a file the disk cannot read to its end fails the archive'
 }
 
+# contents on a second disk, its albums on a third one that is not mounted:
+# only the links of the site itself were looked at, and the archive came out
+# without the albums, under a warning.
+test_a_link_to_nothing_on_the_contents_disk_stops_the_archive() {
+    local site="$TEST_DIR/disks" archive="$TEST_DIR/disks.tar" status=0
+
+    make_site "$site"
+    mkdir -p "$TEST_DIR/disk2" "$TEST_DIR/disk3"
+    mv "$site/contents" "$TEST_DIR/disk2/contents"
+    ln -s "$TEST_DIR/disk2/contents" "$site/contents"
+    ln -s "$TEST_DIR/disk3/albums" "$TEST_DIR/disk2/contents/albums"
+    run_export archive -y --no-size -o "$archive" --follow-external-links "$site" || status=$?
+    [ "$status" -eq 1 ] && [ ! -e "$archive" ] || fail "a link to nothing on the contents disk must stop the archive, got $status: $(cat "$ERR")"
+    grep -Fq "contents/albums -> $TEST_DIR/disk3/albums" "$ERR" || fail "the link must be named: $(cat "$ERR")"
+    grep -q Dumping "$ERR" && fail 'the refusal must come before the dump'
+    run_export archive -y --no-size -o "$archive" --follow-external-links --exclude contents/albums "$site" ||
+        fail "a link left behind on purpose must not stop the archive: $(cat "$ERR")"
+    mkdir "$TEST_DIR/disk3/albums"
+    run_export archive -y --no-size -o "$archive" --follow-external-links "$site" || fail "a mounted disk must be archived: $(cat "$ERR")"
+    pass 'a link to nothing on the contents disk stops the archive'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
@@ -302,3 +324,4 @@ test_an_exclusion_inside_an_included_path_holds
 test_an_inclusion_below_an_excluded_path_is_not_called_copied
 test_a_search_root_that_is_a_link_is_followed
 test_a_file_the_disk_cannot_read_fails_the_archive
+test_a_link_to_nothing_on_the_contents_disk_stops_the_archive

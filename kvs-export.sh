@@ -214,6 +214,9 @@ EXTERNAL_LINKS_COMPLETE="no"
 EXTERNAL_LINKS_MAX=20
 DANGLING_LINKS=()
 DANGLING_LINKS_COUNT=0
+# The same inside the directories out of the site that the archive follows.
+FOLLOWED_DANGLING=()
+FOLLOWED_DANGLING_COUNT=0
 # Every symbolic link of the site itself, wherever it points.
 LINKS_IN_SITE=0
 # The directories searched for links and what each search left out.
@@ -4126,12 +4129,20 @@ kvs_refuse_dangling_links() {
         [ "$count" -gt 10 ] || found+=("  $rel -> $(readlink -- "$link" 2> /dev/null)")
     done
     [ "$count" -gt 0 ] || return 0
+    kvs_dangling_error "$count" ${found[@]+"${found[@]}"}
+    return 1
+}
+
+# kvs_dangling_error <count> <line...>: the refusal, with the first links.
+kvs_dangling_error() {
+    local count="$1" link
+
+    shift
     kvs_error "the site holds $count symlink(s) to nothing (a disk that is not mounted?): tar would leave them, and what they should hold, out of the archive. Mount their target, or leave them behind with --exclude <path>:"
-    for link in ${found[@]+"${found[@]}"}; do
+    for link in "$@"; do
         kvs_say "$link"
     done
     [ "$count" -le 10 ] || kvs_say "  and $((count - 10)) more"
-    return 1
 }
 
 # kvs_has_glob_char <text>: it holds a character a wildcard pattern reads
@@ -4326,7 +4337,8 @@ kvs_owner_uid() {
 # with the set accepted before. EXTERNAL_ENTRIES holds every one as
 # "state|kind|path|resolved target", both written by kvs_entry_field. A
 # link to nothing copies nothing and is left out, as are those under an
-# excluded path; DANGLING_LINKS lists those of the site itself.
+# excluded path; DANGLING_LINKS lists those of the site itself, and
+# FOLLOWED_DANGLING those of the directories the search went on to.
 kvs_collect_external_links() {
     local site link rel target kind root owner state found line entry i=0 j k
     local -a roots=() shown=() origin=() owners=()
@@ -4342,6 +4354,8 @@ kvs_collect_external_links() {
     EXTERNAL_LINKS_COMPLETE="no"
     DANGLING_LINKS=()
     DANGLING_LINKS_COUNT=0
+    FOLLOWED_DANGLING=()
+    FOLLOWED_DANGLING_COUNT=0
     LINKS_IN_SITE=0
     site=$SITE_DIR
     if kvs_resolve "$SITE_DIR"; then
@@ -4398,6 +4412,12 @@ kvs_collect_external_links() {
                     if [ "${#DANGLING_LINKS[@]}" -lt "$EXTERNAL_LINKS_MAX" ]; then
                         kvs_link_text "$link"
                         DANGLING_LINKS+=("$(kvs_printable "$rel") -> $(kvs_printable "$KVS_LINK_TEXT")")
+                    fi
+                elif ! kvs_path_excluded "$rel"; then
+                    FOLLOWED_DANGLING_COUNT=$((FOLLOWED_DANGLING_COUNT + 1))
+                    if [ "$FOLLOWED_DANGLING_COUNT" -le 10 ]; then
+                        kvs_link_text "$link"
+                        FOLLOWED_DANGLING+=("  $(kvs_printable "$rel") -> $(kvs_printable "$KVS_LINK_TEXT")")
                     fi
                 fi
                 continue
@@ -4595,11 +4615,18 @@ kvs_command_links() {
 # Before tar follows them: the links leading out of the site that are not
 # the layout of a contents directory on another disk stop the archive,
 # unless --follow-external-links says they were checked; a link to a
-# device, a FIFO or a socket stops it in any case.
+# device, a FIFO or a socket stops it in any case. So does a link to nothing
+# inside a directory they lead to, which kvs_refuse_dangling_links does not
+# enter: contents on another disk, one of its directories on a third one
+# that is not mounted.
 kvs_refuse_external_links() {
     local line state kind
 
     kvs_collect_external_links
+    if [ "$FOLLOWED_DANGLING_COUNT" -gt 0 ]; then
+        kvs_dangling_error "$FOLLOWED_DANGLING_COUNT" ${FOLLOWED_DANGLING[@]+"${FOLLOWED_DANGLING[@]}"}
+        return 1
+    fi
     if [ "$EXTERNAL_LINKS_REVIEW" -eq 0 ] && [ "$EXTERNAL_LINKS_COMPLETE" = yes ]; then
         [ "$EXTERNAL_LINKS_COUNT" -eq 0 ] || kvs_say "Following $EXTERNAL_LINKS_COUNT link(s) of a contents directory on another disk"
         return 0
