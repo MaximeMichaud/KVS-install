@@ -1315,18 +1315,36 @@ place_staged_nginx_files() {
   done < <(cd "$staging" && find . -type f | sed 's|^\./||')
 }
 
+# fetch_apt_keyring <key URL> <keyring>: the signing key of an apt repository.
+# The keyring in place is replaced by a complete one only: gpg empties its
+# output file first, and a download that failed left an empty keyring with
+# which apt refuses every later update of that repository.
+fetch_apt_keyring() {
+  local url="$1" keyring="$2" stage
+
+  if stage=$(mktemp "$keyring.XXXXXX"); then
+    curl -fsSL "$url" | gpg --yes --dearmor -o "$stage"
+    if [[ "${PIPESTATUS[*]}" == "0 0" && -s "$stage" ]] &&
+      chmod 644 "$stage" && mv -f -- "$stage" "$keyring"; then
+      return 0
+    fi
+    rm -f -- "$stage"
+  fi
+  echo "${yellow}Could not fetch the repository key $url; $keyring is left as it was${normal}" >&2
+}
+
 function aptinstall_nginx() {
     local sources_dir="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
     local nginx_dir="${KVS_NGINX_DIR:-/etc/nginx}"
+    local keyring="${APT_KEYRINGS_DIR:-/usr/share/keyrings}/nginx.gpg"
     local conf_source staging
 
     check_ports
     echo "NGINX Installation"
-    # Download GPG key, overwrite if exists
-    curl -fsSL https://nginx.org/keys/nginx_signing.key | gpg --yes --dearmor -o /usr/share/keyrings/nginx.gpg
+    fetch_apt_keyring https://nginx.org/keys/nginx_signing.key "$keyring"
     if [[ "$VERSION_ID" =~ (11|12|13|22.04|24.04) ]]; then
-      echo "deb [signed-by=/usr/share/keyrings/nginx.gpg] https://nginx.org/packages/mainline/$OS/ $(lsb_release -sc) nginx" >"$sources_dir/nginx.list"
-      echo "deb-src [signed-by=/usr/share/keyrings/nginx.gpg] https://nginx.org/packages/mainline/$OS/ $(lsb_release -sc) nginx" >>"$sources_dir/nginx.list"
+      echo "deb [signed-by=$keyring] https://nginx.org/packages/mainline/$OS/ $(lsb_release -sc) nginx" >"$sources_dir/nginx.list"
+      echo "deb-src [signed-by=$keyring] https://nginx.org/packages/mainline/$OS/ $(lsb_release -sc) nginx" >>"$sources_dir/nginx.list"
       # Stop here when the package cannot be installed or cannot serve the
       # site: the configuration directory below must not be reset for a web
       # server that is not there.
@@ -1366,26 +1384,27 @@ function aptinstall_nginx() {
 }
 
 function aptinstall_mariadb() {
+  local keyring="${APT_KEYRINGS_DIR:-/usr/share/keyrings}/mariadb.gpg"
+
   echo "MariaDB Installation"
-    # Download GPG key, overwrite if exists
-    curl -fsSL https://mariadb.org/mariadb_release_signing_key.asc | gpg --yes --dearmor -o /usr/share/keyrings/mariadb.gpg
-    echo "deb [signed-by=/usr/share/keyrings/mariadb.gpg arch=amd64] https://dlm.mariadb.com/repo/mariadb-server/$database_ver/repo/$ID $(lsb_release -sc) main" >"${APT_SOURCES_DIR:-/etc/apt/sources.list.d}/mariadb.list"
+    fetch_apt_keyring https://mariadb.org/mariadb_release_signing_key.asc "$keyring"
+    echo "deb [signed-by=$keyring arch=amd64] https://dlm.mariadb.com/repo/mariadb-server/$database_ver/repo/$ID $(lsb_release -sc) main" >"${APT_SOURCES_DIR:-/etc/apt/sources.list.d}/mariadb.list"
     apt_get update && apt_install mariadb-server || return $?
     systemctl enable mariadb && systemctl start mariadb
 }
 
 function aptinstall_php() {
     local sources_dir="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
+    local keyring="${APT_KEYRINGS_DIR:-/usr/share/keyrings}/php.sury.org.gpg"
 
     echo "PHP Installation"
-    # Download GPG key, overwrite if exists
-    curl -fsSL https://packages.sury.org/php/apt.gpg | gpg --yes --dearmor -o /usr/share/keyrings/php.sury.org.gpg
+    fetch_apt_keyring https://packages.sury.org/php/apt.gpg "$keyring"
     if [[ "$webserver" =~ (nginx) ]]; then
       # A box provisioned with the Sury repository already (deb822 or list
       # file) must not get a second entry, which apt reports on every run.
       if [[ "$VERSION_ID" =~ (11|12|13) ]] &&
          ! grep -rqs 'packages.sury.org/php' /etc/apt/sources.list "$sources_dir/"; then
-        echo "deb [signed-by=/usr/share/keyrings/php.sury.org.gpg] https://packages.sury.org/php/ $(lsb_release -sc) main" | tee "$sources_dir/php.list"
+        echo "deb [signed-by=$keyring] https://packages.sury.org/php/ $(lsb_release -sc) main" | tee "$sources_dir/php.list"
       fi
       if [[ "$VERSION_ID" =~ (22.04|24.04) ]]; then
         add-apt-repository -y ppa:ondrej/php

@@ -310,6 +310,39 @@ certificate_names_survive_the_rerun() {
     fail "wrong names after a first certificate: $(cat "$case_dir/issued")"
 }
 
+# The keyring steps with a real gpg over a download that fails, then one
+# that works. The installer wrote over the keyring in place either way.
+apt_keyrings_survive_a_failed_download() {
+  local name
+  APT_KEYRINGS_DIR="$case_dir/keyrings" APT_SOURCES_DIR="$case_dir/sources"
+  VERSION_ID=13 ID=debian OS=debian PHP=8.3 database_ver=11.8 webserver=nginx
+  mkdir -p "$APT_KEYRINGS_DIR" "$APT_SOURCES_DIR" "$case_dir/gnupg"
+  chmod 700 "$case_dir/gnupg"
+  export GNUPGHOME="$case_dir/gnupg"
+  for name in nginx mariadb php.sury.org; do echo "key of $name" >"$APT_KEYRINGS_DIR/$name.gpg"; done
+  check_ports() { :; }
+  lsb_release() { echo trixie; }
+  # The package manager refuses, which ends each step after its keyring.
+  apt-get() { return 100; }
+  curl() { return 22; }
+  steps() { aptinstall_nginx; aptinstall_mariadb; aptinstall_php; }
+
+  steps >"$case_dir/log" 2>&1
+  for name in nginx mariadb php.sury.org; do
+    [[ "$(cat "$APT_KEYRINGS_DIR/$name.gpg")" == "key of $name" ]] ||
+      fail "the $name keyring is lost: $(stat -c '%s bytes' "$APT_KEYRINGS_DIR/$name.gpg")"
+    grep -Fq "signed-by=$APT_KEYRINGS_DIR/$name.gpg" "$APT_SOURCES_DIR"/*.list || fail "no source uses the $name keyring"
+  done
+  [[ "$(find "$APT_KEYRINGS_DIR" -type f | wc -l)" -eq 3 ]] || fail "a partial keyring stays: $(ls "$APT_KEYRINGS_DIR")"
+
+  curl() { printf 'new key' | gpg --enarmor 2>/dev/null; }
+  steps >"$case_dir/log" 2>&1
+  for name in nginx mariadb php.sury.org; do
+    [[ "$(cat "$APT_KEYRINGS_DIR/$name.gpg")" == "new key" ]] || fail "the $name keyring was not refreshed"
+    [[ "$(stat -c %a "$APT_KEYRINGS_DIR/$name.gpg")" == 644 ]] || fail "apt cannot read the $name keyring"
+  done
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -317,6 +350,7 @@ run_case "a live site stays enabled through the run" live_site_stays_enabled_thr
 run_case "the nginx files a run replaces are kept" replaced_nginx_files_are_kept
 run_case "a valid certificate survives a failed issue" valid_certificate_survives_a_failed_issue
 run_case "the names of the certificate survive the run" certificate_names_survive_the_rerun
+run_case "a failed key download keeps the apt keyrings" apt_keyrings_survive_a_failed_download
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"
