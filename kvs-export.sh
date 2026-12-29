@@ -261,7 +261,9 @@ Options
       --compression LEVEL
                       zstd database dump level 1-19 (default 3); requires zstd
                       when explicit. The outer site archive remains tar.
-      --dump-only     Write only the database dump
+      --dump-only     Write only the database dump. An --output name ending in
+                      .gz gets gzip, and .sql.gz or .sql.zst gets SQL: the
+                      import reads what a dump is from its name.
       --gzip          Compress the dump with gzip (default: zstd when
                       installed, else pigz, else gzip)
       --database-format FORMAT
@@ -4427,6 +4429,35 @@ kvs_refuse_external_links() {
     [ "$OPT_FOLLOW_EXTERNAL_LINKS" = yes ]
 }
 
+# The importer tells how a dump is packed from its name alone. A name given
+# with --output settles what was left to choose, so that site.sql.gz is not
+# a zstd stream or a native bundle the new server calls corrupt or empty.
+kvs_follow_dump_name() {
+    if [ "$OPT_DATABASE_FORMAT" = auto ]; then
+        case $OPT_OUTPUT in
+            *.mariadb.tar.gz | *.mariadb.tar.zst) ;;
+            *.gz | *.zst | *.sql) OPT_DATABASE_FORMAT=sql ;;
+        esac
+    fi
+    if [ "$OPT_COMPRESSION_SET" != yes ] && [[ $OPT_OUTPUT == *.gz ]]; then
+        OPT_FORCE_GZIP=yes
+    fi
+}
+
+# What an option or a missing tool decided against the name is only said:
+# the dump is good once renamed.
+kvs_warn_dump_name() {
+    local output="$1" extension
+    extension=$(kvs_dump_extension)
+
+    case $output in
+        *."$extension") return 0 ;;
+        *.mariadb.tar.*) ;;
+        *."${extension##*.}") [ "$DB_DUMP_FORMAT" != sql ] || return 0 ;;
+    esac
+    kvs_warn "the name of $output does not say what the dump is; the import reads it from the name, so rename the file to end in .$extension before importing it"
+}
+
 kvs_command_archive() {
     local output_dir stamp
     local output
@@ -4436,6 +4467,7 @@ kvs_command_archive() {
     local bytes
     local mb
 
+    if [ "$OPT_DUMP_ONLY" = yes ]; then kvs_follow_dump_name; fi
     kvs_resolve_site_dir || return $?
     kvs_collect yes || return 1
     kvs_require_dump_tool || return $?
@@ -4461,6 +4493,7 @@ kvs_command_archive() {
             return 1
         fi
         kvs_say "Output: $output"
+        if [ "$OPT_DUMP_ONLY" = yes ]; then kvs_warn_dump_name "$output"; fi
     fi
     if [ "$OPT_DUMP_ONLY" != "yes" ]; then
         kvs_refuse_dangling_links || return 1

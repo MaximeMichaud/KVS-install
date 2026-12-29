@@ -3626,6 +3626,59 @@ test_dump_only_writes_a_dump_next_to_the_archive() {
     pass "--dump-only writes a dump next to the archive"
 }
 
+# The importer picks the decompressor, and SQL or native, from the name.
+test_a_named_dump_holds_what_its_name_says() {
+    local site="$TMP_ROOT/dumpname-site"
+    local work="$TMP_ROOT/dumpname-work"
+    local out="$TMP_ROOT/dumpname.out"
+    local err="$TMP_ROOT/dumpname.err"
+    local tools="$TMP_ROOT/dumpname-bin"
+
+    make_site "$site"
+    mkdir -p "$work" "$tools"
+    # A native export needs a local mysql account; this user stands for it.
+    cat > "$tools/id" <<EOF
+#!/bin/bash
+[ "\${2:-}" != mysql ] || exec "$(command -v id)" "\$1"
+exec "$(command -v id)" "\$@"
+EOF
+    chmod +x "$tools/id"
+    export STUB_NATIVE_CAPABLE=yes
+
+    # zstd and native bundles are the defaults here, and .sql.gz is neither.
+    run_export "$tools:$EXTRA_BIN:$STUB_BIN:$MIN_BIN" "$out" "$err" -y --dump-only -o "$work/site.sql.gz" "$site" ||
+        fail "a dump named .sql.gz must succeed: $(cat "$err")"
+    gzip -t "$work/site.sql.gz" 2> /dev/null || fail "a dump named .sql.gz must be gzip"
+    dump_contains "$work/site.sql.gz" '-- Dump completed' || fail "a dump named .sql.gz must be SQL"
+    grep -F 'rename the file' "$err" > /dev/null && fail "a well named dump needs no warning: $(cat "$err")"
+
+    # The zstd stub copies its input.
+    run_export "$tools:$EXTRA_BIN:$STUB_BIN:$MIN_BIN" "$out" "$err" -y --dump-only -o "$work/site.sql.zst" "$site" ||
+        fail "a dump named .sql.zst must succeed: $(cat "$err")"
+    grep -F -- '-- Dump completed' "$work/site.sql.zst" > /dev/null || fail "a dump named .sql.zst must be SQL"
+    grep -F 'zstd argv' "$STUB_LOG" > /dev/null || fail "a dump named .sql.zst must be zstd"
+
+    run_export "$tools:$EXTRA_BIN:$STUB_BIN:$MIN_BIN" "$out" "$err" -y --dump-only -o "$work/site.mariadb.tar.gz" "$site" ||
+        fail "a native bundle named as one must succeed: $(cat "$err")"
+    archive_lists "$work/site.mariadb.tar.gz" -Fx SHA256SUMS > /dev/null || fail "the native name keeps the native format"
+
+    # The default name still follows the best format.
+    (cd "$work" && run_export "$tools:$EXTRA_BIN:$STUB_BIN:$MIN_BIN" "$out" "$err" -y --dump-only "$site") ||
+        fail "a dump without a name must succeed: $(cat "$err")"
+    find "$work" -name 'example.com-kvs-export-*.mariadb.tar.zst' | grep . > /dev/null ||
+        fail "the default format changed: $(find "$work")"
+
+    # An explicit option wins, and the name is said to be wrong.
+    run_export "$tools:$EXTRA_BIN:$STUB_BIN:$MIN_BIN" "$out" "$err" -y --dump-only --compression 3 -o "$work/level.sql.gz" "$site" ||
+        fail "an explicit level must succeed: $(cat "$err")"
+    grep -F 'rename the file to end in .sql.zst' "$err" > /dev/null || fail "a misnamed dump must be announced: $(cat "$err")"
+    unset STUB_NATIVE_CAPABLE
+    run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" -y --dump-only -o "$work/plain.sql" "$site" ||
+        fail "a dump named .sql must succeed: $(cat "$err")"
+    grep -F 'rename the file to end in .sql.gz' "$err" > /dev/null || fail "a compressed dump named .sql must be announced: $(cat "$err")"
+    pass "a named dump holds what its name says"
+}
+
 # dump and the reports write on stdout: an --output they dropped in silence
 # left no file behind a status 0.
 test_an_output_file_is_refused_by_the_commands_that_print() {
@@ -4760,6 +4813,7 @@ test_a_symlink_to_nothing_stops_the_archive
 test_the_archive_follows_links_out_only_when_told
 test_a_fatal_tar_error_fails_the_archive
 test_dump_only_writes_a_dump_next_to_the_archive
+test_a_named_dump_holds_what_its_name_says
 test_an_output_file_is_refused_by_the_commands_that_print
 test_the_dump_is_staged_next_to_the_archive_and_outside_the_site
 test_the_archive_never_takes_in_its_own_staging_directory

@@ -385,7 +385,7 @@ Procedure:
    sudo bash kvs-export.sh --dump-only      # the compressed dump alone
    ```
 
-   The `dump` command always writes on stdout and refuses an output file.
+   With `--dump-only --output PATH`, a name ending in `.gz` gets gzip and one ending in `.sql.gz` or `.sql.zst` gets SQL rather than a native bundle, because the setup reads what a dump is from its name. A name that cannot match (an explicit `--compression`, a missing zstd, a bare `.sql`) gets a warning with the ending to rename it to. The `dump` command always writes on stdout and refuses an output file.
 
 3. Run the installer on the new server. Interactive runs ask whether to import and from where, show what was found and ask for confirmation. Headless runs set one source:
 
