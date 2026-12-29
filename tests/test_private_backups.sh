@@ -202,6 +202,27 @@ cp -p "$old/one.tar.gz" "$store/$(cat "$store/.pending")/one.tar.gz"
 with_room 10
 [ "$(cat "$(folder)/two.tar.gz")" = 0123456789 ]
 
+# A migration is two passes: the last one brings the settings and the archives
+# of the old server back. The archives moved by the first are not stored twice.
+fresh
+printf 'kept' > "$old/one.tar.gz"
+migrate
+first=$(folder)
+rm "$cfg"
+printf 'kept' > "$old/one.tar.gz"
+printf 'added since' > "$old/two.tar.gz"
+migrate
+[ "$(folder)" = "$first" ] || { echo 'A second pass stored the archives twice.' >&2; exit 1; }
+[ "$(find "$store" -name '*.tar.gz' | wc -l)" = 2 ]
+grep -Fxq 'added since' "$first/two.tar.gz"
+# A folder that holds another archive under the same name is left alone.
+rm "$cfg"
+printf 'different' > "$old/one.tar.gz"
+migrate
+[ "$(folder)" != "$first" ]
+grep -Fxq kept "$first/one.tar.gz"
+grep -Fxq different "$(folder)/one.tar.gz"
+
 # The step of the init image, which setup.sh runs while PHP can still write a
 # backup. The writer keeps its file open: what it writes after the removal of
 # the original would be lost, and the first part would pass for the archive.

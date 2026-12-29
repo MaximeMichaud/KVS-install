@@ -169,11 +169,34 @@ function siteArchives(string $old): array
     return $archives;
 }
 
+// The settings of the plugin return to the default folder when an import runs
+// again or the site comes back from a copy. The folder of the earlier move
+// serves again, unless an archive of the site has another content there.
+function earlierFolder(array $archives, string $old, string $store): ?string
+{
+    foreach (new FilesystemIterator($store) as $entry) {
+        $folder = $entry->getPathname();
+        if (!preg_match('/^[0-9a-f]{32}$/D', $entry->getFilename()) || $entry->isLink()
+            || !$entry->isDir() || !$entry->isWritable()) {
+            continue;
+        }
+        foreach ($archives as $name) {
+            if (is_link("$folder/$name") || (file_exists("$folder/$name") && (!is_file("$folder/$name")
+                || filesize("$folder/$name") !== filesize("$old/$name")
+                || hash_file('sha256', "$folder/$name") !== hash_file('sha256', "$old/$name")))) {
+                continue 2;
+            }
+        }
+        return $entry->getFilename();
+    }
+    return null;
+}
+
 // Persist the destination before creating it so a retry uses the same folder.
-function pendingFolder(string $store, string $pending): string
+function pendingFolder(string $store, string $pending, array $archives, string $old): string
 {
     if (!file_exists($pending)) {
-        replaceSettings($pending, bin2hex(random_bytes(16)));
+        replaceSettings($pending, earlierFolder($archives, $old, $store) ?? bin2hex(random_bytes(16)));
     }
     $folderId = file_get_contents($pending);
     requireState((bool) preg_match('/^[0-9a-f]{32}$/D', $folderId), 'Invalid private backup migration state.');
@@ -262,7 +285,7 @@ function migrateBackups(string $site, string $store): void
     }
 
     $archives = siteArchives($old);
-    $dest = pendingFolder($store, $pending);
+    $dest = pendingFolder($store, $pending, $archives, $old);
     requireState(!$managed || $dest === $folder, 'Private backup migration state does not match this site.');
     copyArchives($archives, $old, $dest);
     switchPlugin($file, $raw, $config, $dest);
