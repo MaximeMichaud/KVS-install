@@ -31,7 +31,7 @@ log_info "Configuring system settings..."
 GEOIP_UPDATE_CLAUSE=", '\$.geoip_database', '$GEOIP_DB'"
 
 if SQL_OUTPUT=$(MYSQL_PWD="$MARIADB_PASSWORD" \
-    mariadb --skip-ssl-verify-server-cert -h mariadb -u "$DOMAIN" "$DOMAIN" 2>&1 <<-EOSQL
+    mariadb --skip-ssl-verify-server-cert --default-character-set=utf8mb4 -h mariadb -u "$DOMAIN" "$DOMAIN" 2>&1 <<-EOSQL
 	INSERT INTO ${TABLES_PREFIX}settings (section, satellite_prefix, value, added_date, version_control)
 	VALUES (
 		'system',

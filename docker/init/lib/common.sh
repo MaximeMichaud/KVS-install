@@ -55,24 +55,27 @@ kvs_is_installed() {
 # credentials. Without the verification the client keeps TLS where the
 # server offers it and connects where it does not; the network is the
 # stack's own.
+# The image sets no locale, and the client then talks latin1: the tables of
+# a site kept with an accented prefix were not found, and an accented admin
+# login came back in another encoding than the one KVS reads.
 # Execute SQL query against MariaDB
 # Usage: db_exec "SELECT 1"
 db_exec() {
     MYSQL_PWD="$MARIADB_PASSWORD" \
-        mariadb --skip-ssl-verify-server-cert -h mariadb -u "$DOMAIN" "$DOMAIN" -e "$1" 2>/dev/null
+        mariadb --skip-ssl-verify-server-cert --default-character-set=utf8mb4 -h mariadb -u "$DOMAIN" "$DOMAIN" -e "$1" 2>/dev/null
 }
 
 # Execute SQL query and capture output
 # Usage: result=$(db_query "SELECT COUNT(*) FROM table")
 db_query() {
     MYSQL_PWD="$MARIADB_PASSWORD" \
-        mariadb --skip-ssl-verify-server-cert -h mariadb -u "$DOMAIN" -N -e "$1" "$DOMAIN" 2>/dev/null
+        mariadb --skip-ssl-verify-server-cert --default-character-set=utf8mb4 -h mariadb -u "$DOMAIN" -N -e "$1" "$DOMAIN" 2>/dev/null
 }
 
 # Check if database connection works
 db_is_ready() {
     MYSQL_PWD="$MARIADB_PASSWORD" \
-        mariadb --skip-ssl-verify-server-cert -h mariadb -u "$DOMAIN" -e "SELECT 1" "$DOMAIN" > /dev/null 2>&1
+        mariadb --skip-ssl-verify-server-cert --default-character-set=utf8mb4 -h mariadb -u "$DOMAIN" -e "SELECT 1" "$DOMAIN" > /dev/null 2>&1
 }
 
 # Get project URL based on USE_WWW setting
