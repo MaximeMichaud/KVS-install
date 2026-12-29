@@ -2003,6 +2003,15 @@ test_multi_site_port_check_keeps_the_loopback_conflicts() {
     output=$(run_check single no "127.0.0.1:3306/tcp" no) || status=$?
     [ "$status" -ne 0 ] || fail "single mode must refuse a native MariaDB on the loopback: $output"
 
+    # A "no" written in full stopped the site like a yes.
+    for answer in n N no No NO; do
+        status=0
+        output=$(run_check single no "80/tcp 443/tcp" yes "$answer") || status=$?
+        [ "$status" -ne 0 ] && [ ! -s "$case_dir/down.log" ] || fail "the answer $answer stopped the site: $output"
+        grep -Fq 'Cannot continue while the configured ports remain in use' <<< "$output" ||
+            fail "the answer $answer must say why the setup stops: $output"
+    done
+
     # A foreign listener must be named before stopping the project's containers.
     status=0
     output=$(FOREIGN_PORT=yes run_check single no "80/tcp 127.0.0.1:3306/tcp" yes) || status=$?

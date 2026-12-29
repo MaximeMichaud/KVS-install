@@ -635,6 +635,11 @@ if [ "$status" != 0 ] || ! grep -Fq KVSCTL_KEPT_SERIES "$case_dir/output"; then
 fi
 echo 'PASS: a DB_CHOICE outside the offered series stops the setup when .env keeps another series or kvsctl manages it'
 
+# "no" to "Keep this version? [Y/n]" kept it like a yes.
+D8_SAVED=11.8 run_selection choose-no '' SELECTION_ENTRY=choose_mariadb_version KEEP_VERSION=no DB_CHOICE=1
+if [ "$status" != 0 ] || ! grep -Fqx 'MARIADB_VERSION=12.3' "$case_dir/.env"; then
+    fail "KEEP_VERSION=no must select another series: $(cat "$case_dir/output")"
+fi
 # Compose runs its default series for an empty MARIADB_VERSION, and any image
 # tag for the others. Kept as they were, both ended the setup with status 1
 # and no message where it compares the series with the one of the volume.

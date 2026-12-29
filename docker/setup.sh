@@ -5838,7 +5838,7 @@ choose_mariadb_version() {
                 echo -n "Keep this version? [Y/n]: "
                 prompt_read KEEP_VERSION
             fi
-            if [[ "$KEEP_VERSION" =~ ^[Nn]$ ]]; then
+            if [[ "$KEEP_VERSION" =~ ^[Nn][Oo]?$ ]]; then
                 select_mariadb_version
             elif [[ ! "$MARIADB_VERSION" =~ ^[0-9]+\.[0-9]+ ]]; then
                 echo -e "${RED}ERROR: MARIADB_VERSION=${MARIADB_VERSION} in .env does not name a MariaDB series, such as ${MARIADB_DEFAULT_VERSION}. Set it to the series of the database.${NC}" >&2
@@ -7177,7 +7177,7 @@ check_configured_ports() {
         echo -n "Stop existing KVS containers? [Y/n]: "
         prompt_read STOP_EXISTING || return 1
     fi
-    if [ "$STOP_EXISTING" = "n" ] || [ "$STOP_EXISTING" = "N" ]; then
+    if [[ "$STOP_EXISTING" =~ ^[Nn][Oo]?$ ]]; then
         echo -e "${RED}ERROR: Cannot continue while the configured ports remain in use${NC}"
         return 1
     fi
