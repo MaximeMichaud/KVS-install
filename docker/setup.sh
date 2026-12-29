@@ -984,6 +984,8 @@ set_env_value() {
         shift 2
         if ! [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ && "$value" != *$'\n'* && "$value" != *$'\r'* ]] ||
             ! remove_env_value "$key" "$temporary" env_prefix ||
+            # An editor may have saved .env without its final newline.
+            { [ -n "$(tail -c 1 -- "$temporary")" ] && ! echo >> "$temporary"; } ||
             ! printf '%s%s=%s\n' "$env_prefix" "$key" "$value" >> "$temporary"; then
             rm -f -- "$temporary"
             return 1

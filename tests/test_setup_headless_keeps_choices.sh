@@ -218,4 +218,16 @@ assert_env "$unit_dir/.env" SITE_PREFIX_RESELECT yes
 assert_env "$unit_dir/.env" SITE_PREFIX_LEGACY ''
 echo "ok 6 - a retirement for a new domain saves the pending prefix selection"
 
+# 7. An editor may save .env without its final newline. The re-run then stopped
+# at its first write to .env, with status 1 and no message at all.
+make_unterminated_env() {
+    make_installed_env "$1"
+    printf '# Edited by hand' >> "$1"
+}
+run_case unterminated-env headless '' make_unterminated_env
+assert_env "$ENV_FILE" SITE_PREFIX kvs
+assert_env "$ENV_FILE" SSL_PROVIDER selfsigned
+grep -Fqx '# Edited by hand' "$ENV_FILE" || fail "${CASE}: the last line of .env was changed"
+echo "ok 7 - a re-run accepts a .env without its final newline"
+
 echo "PASS: setup keeps saved prefix, SSL and cache choices and still names a fresh install"
