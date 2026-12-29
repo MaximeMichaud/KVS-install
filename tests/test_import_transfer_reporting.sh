@@ -484,3 +484,14 @@ if grep -q 'Received' "$TEST_DIR/dump-screen"; then
     fail "the dump size stayed on the terminal after the dump: $(cat "$TEST_DIR/dump-screen")"
 fi
 echo 'PASS: the old server messages keep their own line under the dump size'
+
+# The paths left behind are plain names: a wildcard is refused, even when it
+# matches names in the directory the setup runs from, and never replaced by
+# them.
+mkdir -p "$TEST_DIR/setup-directory/bin"
+(
+    cd "$TEST_DIR/setup-directory"
+    import_remote_paths_ok 'b*' && fail 'a wildcard was taken for the files of the current directory'
+    import_remote_paths_ok $'backup  contents/videos_sources\n.cache ' || fail 'plain paths were refused'
+) || exit 1
+echo 'PASS: a wildcard among the paths left behind is refused wherever the setup runs'

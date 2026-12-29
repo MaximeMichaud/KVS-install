@@ -2391,8 +2391,12 @@ import_mb_text() {
 # command line the old server's shell splits.
 import_remote_paths_ok() {
     local item
+    local -a items=()
 
-    for item in $1; do
+    # Not split by an unquoted expansion, which would replace a wildcard
+    # with the names it matches in the current directory.
+    read -r -d '' -a items <<< "$1" || true
+    for item in ${items[@]+"${items[@]}"}; do
         [[ "$item" =~ ^[A-Za-z0-9._@%+,=-][A-Za-z0-9._@%+,=/-]*$ ]] || return 1
         [[ "$item" != ".." && "$item" != ../* && "$item" != */.. && "$item" != */../* ]] || return 1
     done
