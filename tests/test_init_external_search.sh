@@ -59,6 +59,16 @@ run_init
 [ ! -e "$settings" ] || fail "an import must fall back to the search of KVS"
 [ ! -e "$script" ] || fail "an import must drop the old search script"
 
+# The same import, stopped once setup.php names the new directory: the next
+# run finds a site in place, whose engine is still the one of the old server.
+set_path /home/old/www
+use_engine "http://search.example.net/kvs_sphinx.php?query=%QUERY%"
+new_run
+run_step 10-config-php
+run_init
+[ ! -e "$settings" ] || fail "an import run again must fall back to the search of KVS"
+[ ! -e "$script" ] || fail "an import run again must drop the old search script"
+
 # The owner then sets an engine, and setup runs again.
 use_engine "https://example.com/kvs_manticore_search_videos.php?query=%QUERY%"
 run_init

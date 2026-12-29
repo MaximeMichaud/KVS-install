@@ -163,6 +163,9 @@ if [ -f "$KVS_PATH/admin/include/setup.php" ]; then
     if [ -n "$old_project_path" ] && [ "$old_project_path" != "$KVS_PATH" ]; then
         adopt_user_ini_paths "$old_project_path"
         adopt_plugin_setting_paths "$old_project_path"
+        # 80-manticore.sh replaces the search engine of the old server. A run
+        # stopped before it would leave that engine for the owner's.
+        rm -f -- "$KVS_PATH/admin/data/plugins/external_search/data.dat"
     fi
     # Written once the other files follow: a run stopped before this line
     # still finds the old directory and rewrites what is left.
