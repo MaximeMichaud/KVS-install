@@ -117,7 +117,9 @@ RESPONSE=http
 if install_yt-dlp; then fail "fresh install accepted a failed download"; fi
 [[ ! -e "$binary" ]] || fail "published a failed download"
 RESPONSE=good
-install_yt-dlp || fail "valid installation failed"
+# A youtube-dl removed from the server leaves its link behind.
+ln -s "$work/removed" "$YT_DLP_BIN_DIR/youtube-dl"
+install_yt-dlp || fail "a youtube-dl link to a removed file stopped the installation"
 install_yt-dlp || fail "repeat installation failed"
 cmp "$binary" "$work/good"
 [[ -x "$binary" && "$binary" -ef "$YT_DLP_BIN_DIR/youtube-dl" ]] || fail "legacy link is unusable"

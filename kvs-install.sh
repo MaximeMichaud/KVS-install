@@ -935,7 +935,8 @@ function install_yt-dlp() (
         echo "Update failed; keeping the installed yt-dlp" >&2
     fi
     if [[ ! -e "$bin_dir/youtube-dl" ]]; then
-        ln -s "$bin_dir/yt-dlp" "$bin_dir/youtube-dl" || return 1
+        # A link whose target is gone does not exist for -e, but is in the way.
+        ln -sfn "$bin_dir/yt-dlp" "$bin_dir/youtube-dl" || return 1
     fi
 )
 
