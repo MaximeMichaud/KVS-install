@@ -2008,6 +2008,43 @@ kvs_drop_missing_path_options() {
     OPT_INCLUDES=(${kept[@]+"${kept[@]}"})
 }
 
+# kvs_warn_outside_backups: say that the archives of the KVS backup plugin
+# stay behind when its folder is out of the site, as in the Docker stack of
+# kvs-install, which keeps them in a volume this server only sees from its
+# containers. The settings are a serialized PHP array, lengths in bytes.
+kvs_warn_outside_backups() {
+    local file="$SITE_DIR/admin/data/plugins/backup/data.dat"
+    local folder where=""
+
+    [ "$OPT_DUMP_ONLY" != yes ] || return 0
+    [ -f "$file" ] && [ -r "$file" ] || return 0
+    folder=$(
+        LC_ALL=C
+        { data=$(cat "$file"); } 2> /dev/null
+        re='s:13:"backup_folder";s:([0-9]{1,4}):"'
+        [[ $data =~ $re ]] || exit 0
+        data=${data#*"${BASH_REMATCH[0]}"}
+        size=$((10#${BASH_REMATCH[1]}))
+        [ "${data:size:1}" = '"' ] || exit 0
+        printf '%s' "${data:0:size}"
+    )
+    while [[ "$folder" == ?*/ ]]; do folder=${folder%/}; done
+    case $folder in
+        /PATH/admin/data/backup) return 0 ;;
+        /*) ;;
+        *) return 0 ;;
+    esac
+    if kvs_path_under "$folder" "$SITE_DIR"; then return 0; fi
+    if [ -n "$PROJECT_PATH" ] && kvs_path_under "$folder" "${PROJECT_PATH%/}"; then return 0; fi
+    if [ -d "$folder" ] && [ -r "$folder" ] && [ -z "$(find -H "$folder" -mindepth 1 -maxdepth 1 ! -name .htaccess 2> /dev/null < /dev/null)" ]; then
+        return 0
+    fi
+    case $folder in
+        /var/lib/kvs-backups/*) where=" (the kvs-backups volume of its Docker stack)" ;;
+    esac
+    kvs_warn "the backup plugin of KVS keeps its archives in $(kvs_printable "$folder")$where, out of the site directory: they do not travel with the site, copy them yourself to keep them"
+}
+
 # Decide what travels before measuring the payload.
 kvs_collect_entries() {
     local candidates rel listing
@@ -2135,6 +2172,7 @@ kvs_collect_entries() {
         fi
         i=$((i + 1))
     done
+    kvs_warn_outside_backups
 }
 
 kvs_fill_entry_sizes() {

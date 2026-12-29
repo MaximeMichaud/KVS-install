@@ -342,6 +342,38 @@ test_a_final_slash_in_project_path_keeps_the_storage_inside() {
     pass 'a final slash in project_path keeps the storage inside'
 }
 
+# The backup plugin of KVS can keep its archives out of the site, as the
+# Docker stack of kvs-install makes it do: nothing said that they stay on the
+# old server.
+test_backups_out_of_the_site_are_named() {
+    local site="$TEST_DIR/backups" folder settings
+
+    make_site "$site"
+    settings="$site/admin/data/plugins/backup"
+    mkdir -p "$settings" "$TEST_DIR/kvs archives é" "$TEST_DIR/no-archive"
+    echo sql > "$TEST_DIR/kvs archives é/1.tar.gz"
+    write_backup_folder() {
+        printf 'a:2:{s:18:"auto_backup_weekly";i:1;s:13:"backup_folder";s:%s:"%s";}' "$(printf '%s' "$1" | wc -c | tr -d ' ')" "$1" \
+            > "$settings/data.dat"
+    }
+    for folder in "$TEST_DIR/kvs archives é" /var/lib/kvs-backups/0123456789abcdef0123456789abcdef; do
+        write_backup_folder "$folder"
+        run_export detect --no-size "$site" || fail "detect must succeed: $(cat "$ERR")"
+        grep -q 'WARNING: .*backup plugin .*do not travel' "$ERR" || fail "archives in $folder must be named: $(cat "$ERR")"
+        run_export --dump-only -y -o "$TEST_DIR/backups.sql.gz" --gzip "$site" || fail "the dump must succeed: $(cat "$ERR")"
+        grep -q 'backup plugin' "$ERR" && fail 'a dump alone carries no file, the archives are no news'
+    done
+    grep -Fq 'kvs-backups volume' <(run_export detect --no-size "$site"; cat "$ERR") || fail "the volume must be named: $(cat "$ERR")"
+    for folder in "$site/admin/data/backup" "$TEST_DIR/no-archive/" /PATH/admin/data/backup admin/data/backup ''; do
+        write_backup_folder "$folder"
+        run_export detect --no-size "$site" || fail "detect must succeed: $(cat "$ERR")"
+        grep -q 'backup plugin' "$ERR" && fail "nothing stays behind with '$folder': $(cat "$ERR")"
+    done
+    printf 'a:1:{s:13:"backup_folder";s:9999:"/x' > "$settings/data.dat"
+    run_export detect --no-size "$site" || fail "damaged settings must not stop the report: $(cat "$ERR")"
+    pass 'the archives of the backup plugin out of the site are named'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
@@ -354,3 +386,4 @@ test_a_file_the_disk_cannot_read_fails_the_archive
 test_a_link_to_nothing_on_the_contents_disk_stops_the_archive
 test_a_time_limit_with_a_leading_zero_is_a_decimal_number
 test_a_final_slash_in_project_path_keeps_the_storage_inside
+test_backups_out_of_the_site_are_named
