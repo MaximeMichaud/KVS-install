@@ -1499,6 +1499,66 @@ test_reclone_keeps_the_files_added_to_the_copy() {
   done
 }
 
+# The shared Caddy of multi-site mode keeps the directory it was started with.
+# Once the new clone took its place, that one is empty in the container: the
+# reload of the setup would drop the route of every site. The container starts
+# again with the routes in place, also when a killed run left it to the next
+# one. A Caddy that is stopped or mounts another directory is left alone.
+test_reclone_restarts_the_shared_caddy() {
+  local temp_dir case_name install_dir routes
+  temp_dir=$(mktemp -d)
+  trap 'rm -rf "$temp_dir"' RETURN
+
+  git() {
+    case ${1:-} in
+      pull | fetch | clone) git_that_clones_only "$@" ;;
+      *) command git "$@" ;;
+    esac
+  }
+  docker() {
+    case "$*" in
+      'inspect --format '*' kvs-caddy')
+        case $case_name in
+          mounted | killed) printf '%s\n' "$routes" ;;
+          foreign) printf '%s\n' "$temp_dir" ;;
+          stopped) echo ;;
+          absent) return 1 ;;
+        esac ;;
+      'restart kvs-caddy') ls "$routes" >>"$temp_dir/$case_name/restarts" ;;
+    esac
+  }
+
+  for case_name in mounted killed foreign stopped absent; do
+    install_dir="$temp_dir/$case_name/install"
+    routes="$install_dir/docker/multi-site/caddy/sites"
+    export KVS_INSTALL_DIR="$install_dir" KVS_BACKUP_DIR="$temp_dir/$case_name/backup"
+    seed_installation "$install_dir"
+    command git -C "$install_dir" init -q
+    command git -C "$install_dir" -c core.excludesFile= add kvs-install.sh docker/setup.sh docker/docker-compose.yml
+    mkdir -p "$routes"
+    printf 'route\n' >"$routes/two.example.com.caddy"
+    if [[ $case_name == killed ]]; then
+      {
+        (
+          mv() {
+            command mv "$@" || return
+            [[ ${*: -1} != "$install_dir" ]] || kill -KILL "$BASHPID"
+          }
+          dockerInstall
+        ) >"$temp_dir/out" 2>&1
+      } 2>/dev/null
+      [[ ! -e "$temp_dir/$case_name/restarts" ]] || fail "Caddy restarted before the routes were in place" || return 1
+    fi
+    (dockerInstall) >"$temp_dir/out" 2>&1 || fail "the re-clone failed ($case_name): $(cat "$temp_dir/out")" || return 1
+    if [[ $case_name == mounted || $case_name == killed ]]; then
+      [[ "$(cat "$temp_dir/$case_name/restarts" 2>/dev/null)" == two.example.com.caddy ]] ||
+        fail "Caddy kept the directory of the replaced copy ($case_name): $(cat "$temp_dir/out")" || return 1
+    else
+      [[ ! -e "$temp_dir/$case_name/restarts" ]] || fail "a Caddy that is not on this copy was restarted ($case_name)" || return 1
+    fi
+  done
+}
+
 # An installation kvsctl adopted or upgraded runs the files and the images
 # of a release. The installer must refuse it before anything changes: no
 # git command, no Docker install, no backup, the files, the state and the
@@ -1733,6 +1793,7 @@ run_test "successful re-clone replaces the copy and restores user data" test_suc
 run_test "rewritten branch keeps the files the setup wrote" test_rewritten_branch_keeps_the_files_the_setup_wrote || failures=$((failures + 1))
 run_test "a copy of a branch stays on it" test_a_branch_copy_stays_on_its_branch || failures=$((failures + 1))
 run_test "a new clone keeps the files added to the copy" test_reclone_keeps_the_files_added_to_the_copy || failures=$((failures + 1))
+run_test "a new clone restarts the shared Caddy" test_reclone_restarts_the_shared_caddy || failures=$((failures + 1))
 run_test "an installation right below / is cloned again" test_reclone_right_below_the_root_directory || failures=$((failures + 1))
 run_test "the backup directory of the operator is left as it was" test_backup_directory_of_the_operator || failures=$((failures + 1))
 run_test "a broken staged archive is refused" test_a_broken_staged_archive_is_refused || failures=$((failures + 1))

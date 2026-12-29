@@ -3575,6 +3575,7 @@ retire_previous_copy() {
   if ((kept > 0)); then
     echo "${cyan}Kept in the new copy the files the setup and you had added to the previous one${normal}"
   fi
+  restart_shared_caddy "$install_dir"
   if [[ $complete == yes ]] && ((${#left[@]} == 0)); then
     rm -rf --one-file-system -- "$previous" && return 0
   fi
@@ -3588,6 +3589,22 @@ retire_previous_copy() {
     ((${#left[@]} <= 20)) || echo "  and $((${#left[@]} - 20)) more" >&2
   fi
   return 0
+}
+
+# restart_shared_caddy <install dir>: a running container keeps the directory
+# it was started with. The one the shared Caddy of multi-site mode reads its
+# routes from is empty once they moved into the new copy, and the next reload
+# would drop every site: a restart mounts the new one.
+restart_shared_caddy() {
+  local routes="$1/docker/multi-site/caddy/sites"
+  local mounted
+
+  # shellcheck disable=SC2016  # A Docker template, not a shell expansion.
+  mounted=$(docker inspect --format '{{if .State.Running}}{{range .Mounts}}{{if eq .Destination "/etc/caddy/sites"}}{{.Source}}{{end}}{{end}}{{end}}' \
+    kvs-caddy 2>/dev/null) || return 0
+  [[ -n "$mounted" && "$mounted" -ef "$routes" ]] || return 0
+  docker restart kvs-caddy >/dev/null ||
+    echo "${yellow}The shared Caddy still reads the routes of the replaced copy: run docker restart kvs-caddy${normal}" >&2
 }
 
 # recover_user_data <install dir> <backup dir>: puts back the .env and the
