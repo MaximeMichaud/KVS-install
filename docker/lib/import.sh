@@ -13,7 +13,11 @@
 IMPORT_SQL_LIB_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 # Print the value of $config['<key>'] from a KVS PHP config file read on
-# stdin, as written by KVS: $config['project_path']="/var/www/kvs";
+# stdin, as PHP ends up with it: comments do not count and the last
+# assignment wins, leaving out those that depend on a condition while another
+# does not. Only a plain string is a value; one that PHP computes prints
+# nothing. kvs-export.sh, which runs alone on the old server, holds the same
+# program.
 import_php_config_value() {
     local key="$1"
     if [ "$key" = tables_prefix ]; then
@@ -23,7 +27,71 @@ import_php_config_value() {
         return
     fi
 
-    sed -n -E "s/^[[:space:]]*\\\$config\\[[[:space:]]*['\"]${key}['\"][[:space:]]*\\][[:space:]]*=[[:space:]]*['\"]([^'\"]*)['\"].*/\\1/p" | head -n 1
+    LC_ALL=C awk -v key="$key" '
+        # The string literal that starts rest, decoded in value: 1 when it is
+        # the whole of the expression.
+        function literal(rest,    quote, i, c, d) {
+            value = ""
+            quote = substr(rest, 1, 1)
+            if (quote != "\047" && quote != "\"") return 0
+            for (i = 2; i <= length(rest); i++) {
+                c = substr(rest, i, 1)
+                d = substr(rest, i + 1, 1)
+                if (c == quote) return substr(rest, i + 1) ~ /^[ \t\r\n]*(;|[?]>|$)/
+                if (c == "\n") return 0
+                if (c == "\\" && (d == "\\" || d == quote || (d == "$" && quote == "\""))) {
+                    c = d
+                    i++
+                } else if (quote == "\"" && ((c == "\\" && d ~ /[nrtvefux0-7]/) || (c == "$" && (d ~ /[A-Za-z_{]/ || d > "\177")))) {
+                    return 0
+                }
+                value = value c
+            }
+            return 0
+        }
+        { source = source $0 "\n" }
+        END {
+            size = length(source)
+            depth = 0 # an unset one is no 0 once stored, for the awk of BusyBox
+            for (i = 1; i <= size; i++) {
+                c = substr(source, i, 1)
+                if (quote != "") {
+                    if (c == "\\") c = c substr(source, ++i, 1)
+                    else if (c == quote) quote = ""
+                } else if (c == "\047" || c == "\"") {
+                    quote = c
+                } else if (c == "#" || (c == "/" && substr(source, i + 1, 1) == "/")) {
+                    while (i < size && substr(source, i + 1, 1) !~ /[\r\n]/) i++
+                    continue
+                } else if (c == "/" && substr(source, i + 1, 1) == "*") {
+                    length_left = index(substr(source, i + 2), "*/")
+                    i = length_left ? i + length_left + 2 : size
+                    continue
+                } else if (c == "{") {
+                    depth++
+                } else if (c == "}") {
+                    depth--
+                }
+                code = code c
+                if (c == "$" && quote == "") level[length(code)] = depth
+            }
+            name = "[$]config[ \t\r\n]*\\[[ \t\r\n]*[\047\"]" key "[\047\"][ \t\r\n]*\\][ \t\r\n]*=[ \t\r\n]*"
+            at = 0
+            while (match(substr(code, at + 1), name)) {
+                start = at + RSTART
+                at = start + RLENGTH - 1
+                if (!(start in level) || substr(code, at + 1, 1) ~ /=/) continue
+                before = substr(code, 1, start - 1)
+                sub(/[ \t\r\n]+$/, "", before)
+                sure = level[start] == 0 && before !~ /([)]|else)$/
+                if (found && !sure) continue
+                found = 1
+                result = literal(substr(code, at + 1)) ? value : ""
+            }
+            sub(/[\r\n].*/, "", result)
+            printf "%s", result
+        }
+    '
 }
 
 # import_read_php_config_value <file> <key>

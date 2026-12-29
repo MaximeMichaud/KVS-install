@@ -76,6 +76,42 @@ test_php_config_values_are_read_as_kvs_writes_them() {
     pass "PHP config values are read as KVS writes them"
 }
 
+# An owner who changed setup.php by hand: the former values stay above in a
+# block comment or are set again below, and a test host has its own. The first
+# line was taken, and the paths of the storage servers were then rewritten
+# from a directory the site no longer uses.
+test_php_config_values_are_the_ones_php_ends_up_with() {
+    local site="$TMP_ROOT/site-edited" report
+
+    make_site "$site" /unused
+    printf '%s\n' '<?php' '/* former server' '$config['"'"'project_path'"'"']="/old/commented";' \
+        '$config['"'"'project_url'"'"']="https://commented.example.net";' '*/' \
+        '$config["project_path"]="/old/replaced"; $config["project_path"]="/srv/site"; // moved' \
+        '$config["project_url"] = "https://www.example.com";' \
+        'if ($_SERVER["HTTP_HOST"]=="dev.example.net") {' \
+        '    $config["project_url"]="https://dev.example.net";' '}' \
+        '$config["tables_prefix"]="ktvs_";' '$config["tables_prefix_multi"]="ktvs_"; // pr\351fixe' |
+        LC_ALL=C sed 's/\\351/\xe9/' > "$site/admin/include/setup.php"
+    [ "$(import_read_php_config_value "$site/admin/include/setup.php" project_path)" = /srv/site ] ||
+        fail "project_path must be the last one PHP sets, not a commented or replaced one"
+    [ "$(import_read_php_config_value "$site/admin/include/setup.php" project_url)" = https://www.example.com ] ||
+        fail "project_url must not be the one of a comment or of a test host"
+    report=$(import_validate_site "$site") || fail "the edited site must be accepted"
+    [ "$(cut -f 2 <<< "$report")" = /srv/site ] || fail "the import must rewrite the paths of /srv/site"
+
+    # One that PHP computes is unknown, never cut at its first string.
+    printf '%s\n' '$config["project_path"]="/srv/".basename(__DIR__);' >> "$site/admin/include/setup.php"
+    [ -z "$(import_read_php_config_value "$site/admin/include/setup.php" project_path)" ] ||
+        fail "a computed project_path must not be cut at its first string"
+    import_validate_site "$site" > /dev/null 2>&1 && fail "a computed project_path must be refused"
+
+    # The exporter runs alone on the old server and carries its own copy.
+    diff <(sed -n '/^import_php_config_value() {/,/^}/p' "$REPO_ROOT/docker/lib/import.sh" | sed -n '/ awk -v key=/,/^    .$/p') \
+        <(sed -n '/^kvs_config_value() {/,/^}/p' "$REPO_ROOT/kvs-export.sh" | sed -n "/ awk -v key=/,/^    ' /p" | sed "\$s/ .*file.*//;\$s/.*/    '/") > /dev/null ||
+        fail "the exporter and the import must read setup.php the same way"
+    pass "PHP config values are the ones PHP ends up with"
+}
+
 test_site_validation_accepts_a_kvs_site_and_refuses_the_rest() {
     local site="$TMP_ROOT/site-valid"
     local output
@@ -1470,6 +1506,7 @@ test_a_repeated_import_reclaims_a_killed_native_preparation
 test_dump_mode_preserves_invalid_dates_and_zero_ids
 test_dump_mode_allows_invalid_dates_after_the_header
 test_php_config_values_are_read_as_kvs_writes_them
+test_php_config_values_are_the_ones_php_ends_up_with
 test_site_validation_accepts_a_kvs_site_and_refuses_the_rest
 test_archive_version_is_read_from_the_zip
 test_dump_inspection_counts_tables_and_finds_the_markers
