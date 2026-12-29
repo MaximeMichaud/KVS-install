@@ -2168,6 +2168,7 @@ kvs_probe_servers() {
     local remote
     local urls
     local placement
+    local project="$PROJECT_PATH"
     local err_file=/dev/null err status
 
     SERVER_LINES=()
@@ -2202,6 +2203,7 @@ kvs_probe_servers() {
         fi
     fi
     [ "$status" -eq 0 ] || return 0
+    while [[ "$project" == ?*/ ]]; do project=${project%/}; done
     # Split each row on its tabs by hand: tab is IFS whitespace, so read
     # would merge the two tabs around an empty path, which KVS stores for
     # an FTP or S3 server, and shift the remote flag into the path. The
@@ -2216,7 +2218,7 @@ kvs_probe_servers() {
         urls=${line#*$'\t'}
         [ -n "$title$path" ] || continue
         placement="outside"
-        if [ -n "$PROJECT_PATH" ] && kvs_path_under "$path" "$PROJECT_PATH"; then
+        if [ -n "$project" ] && kvs_path_under "$path" "$project"; then
             placement="inside"
         elif kvs_path_under "$path" "$SITE_DIR"; then
             placement="inside"

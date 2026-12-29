@@ -327,6 +327,21 @@ test_a_time_limit_with_a_leading_zero_is_a_decimal_number() {
     pass 'a time limit with a leading zero is a decimal number'
 }
 
+# project_path with a final slash, for a site reached through a link: its own
+# storage was reported out of the site, although the import moves its path.
+test_a_final_slash_in_project_path_keeps_the_storage_inside() {
+    local site="$TEST_DIR/slash" www="$TEST_DIR/www"
+
+    make_site "$site"
+    ln -s "$site" "$www"
+    printf '%s\n' "\$config['project_path']=\"$www/\";" >> "$site/admin/include/setup.php"
+    STUB_SERVERS="Local\t$www/contents/videos\t0\thttps://www.example.com/contents/videos\nOther\t${www}2/videos\t0\thttps://www.example.com/v2\n" \
+        run_export detect --no-size "$site" || fail "detect must succeed: $(cat "$ERR")"
+    grep -Fq "Local|$www/contents/videos|0|inside|" "$OUT" || fail "the storage of the site must be inside: $(grep Local "$OUT")"
+    grep -Fq "Other|${www}2/videos|0|outside|" "$OUT" || fail "a neighbouring directory must stay outside: $(grep Other "$OUT")"
+    pass 'a final slash in project_path keeps the storage inside'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
@@ -338,3 +353,4 @@ test_a_search_root_that_is_a_link_is_followed
 test_a_file_the_disk_cannot_read_fails_the_archive
 test_a_link_to_nothing_on_the_contents_disk_stops_the_archive
 test_a_time_limit_with_a_leading_zero_is_a_decimal_number
+test_a_final_slash_in_project_path_keeps_the_storage_inside
