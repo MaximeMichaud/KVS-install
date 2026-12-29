@@ -1282,6 +1282,30 @@ stage_nginx_files() {
   render_nginx_site_config "$staging/conf.d/sslgen.conf"
 }
 
+# save_replaced_nginx_files <staging dir> <nginx dir>
+# The step empties conf.d and writes nginx.conf and its globals again: the
+# files it is about to replace or remove that differ from the new ones (a
+# vhost the owner edited, the vhost of another site) go to a directory of
+# their own first, named in the output.
+save_replaced_nginx_files() {
+  local staging="$1" nginx_dir="$2" file new saved=""
+
+  while IFS= read -r -d '' file; do
+    file=${file#./}
+    new="$staging/$file"
+    [[ "$file" != "conf.d/$DOMAIN.conf" ]] || new="$new.disabled"
+    # A file of globals that no new one replaces is not touched.
+    [[ -e "$new" || "$file" == conf.d/* ]] || continue
+    ! cmp -s -- "$nginx_dir/$file" "$new" || continue
+    if [[ -z "$saved" ]]; then
+      saved=$(mktemp -d "$nginx_dir/replaced-$(date +%Y%m%d-%H%M%S).XXXXXX") || return 1
+    fi
+    (cd "$nginx_dir" && cp -a --parents -- "$file" "$saved/") || return 1
+  done < <(cd "$nginx_dir" && find ./nginx.conf ./conf.d ./globals \( -type f -o -type l \) -print0 2>/dev/null)
+  [[ -z "$saved" ]] ||
+    echo "${yellow}The nginx files this run replaces or removes are kept in $saved; put your own changes back from there.${normal}"
+}
+
 # place_staged_nginx_files <staging dir> <nginx dir>
 place_staged_nginx_files() {
   local staging="$1" nginx_dir="$2" file
@@ -1315,6 +1339,7 @@ function aptinstall_nginx() {
       # as it was, where resetting conf.d first left it empty.
       staging=$(mktemp -d "$nginx_dir/.kvs-install.XXXXXX") || return $?
       if ! stage_nginx_files "$staging" "$conf_source" ||
+          ! save_replaced_nginx_files "$staging" "$nginx_dir" ||
           ! reset_nginx_configuration_dirs "$nginx_dir/conf.d" "$nginx_dir/globals" ||
           ! place_staged_nginx_files "$staging" "$nginx_dir"; then
         rm -rf -- "$staging"

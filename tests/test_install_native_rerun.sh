@@ -190,10 +190,40 @@ live_site_stays_enabled_through_the_run() {
     fail "a site without a certificate was enabled: $(ls "$conf")"
 }
 
+# The same step empties conf.d and replaces nginx.conf: what the owner had
+# put there was gone without a copy.
+replaced_nginx_files_are_kept() {
+  local conf saved
+  installed_site
+  nginx_step
+  conf="$KVS_NGINX_DIR/conf.d"
+  aptinstall_nginx >"$case_dir/log" 2>&1 || fail "the first run failed: $(cat "$case_dir/log")"
+  enable_site_vhost >/dev/null 2>&1 || fail "the site was not enabled"
+  aptinstall_nginx >"$case_dir/log" 2>&1 || fail "an unchanged re-run failed: $(cat "$case_dir/log")"
+  [[ -z "$(find "$KVS_NGINX_DIR" -name 'replaced-*')" ]] || fail "files nobody changed were set aside"
+  enable_site_vhost >/dev/null 2>&1 || fail "the site was not enabled again"
+
+  echo '# my limit' >>"$conf/$DOMAIN.conf"
+  echo '# my real IP setting' >>"$KVS_NGINX_DIR/nginx.conf"
+  echo 'server { server_name blog.example.net; }' >"$conf/my blog.conf"
+  aptinstall_nginx >"$case_dir/log" 2>&1 || fail "the re-run failed: $(cat "$case_dir/log")"
+  saved=$(find "$KVS_NGINX_DIR" -maxdepth 1 -name 'replaced-*')
+  [[ -d "$saved" ]] || fail "the owner's nginx files are lost: $(find "$KVS_NGINX_DIR" -type f)"
+  grep -Fq "$saved" "$case_dir/log" || fail "the output does not say where the files are"
+  if ! grep -Fxq '# my limit' "$saved/conf.d/$DOMAIN.conf" ||
+      ! grep -Fxq '# my real IP setting' "$saved/nginx.conf" ||
+      ! grep -q blog.example.net "$saved/conf.d/my blog.conf"; then
+    fail "a changed file is missing from $saved"
+  fi
+  [[ "$(find "$saved" -type f | wc -l)" -eq 3 ]] || fail "unchanged files were kept too: $(find "$saved" -type f)"
+  [[ -f "$KVS_NGINX_DIR/globals/kvs.conf" ]] || fail "the KVS rewrites are gone"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
 run_case "a live site stays enabled through the run" live_site_stays_enabled_through_the_run
+run_case "the nginx files a run replaces are kept" replaced_nginx_files_are_kept
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"
