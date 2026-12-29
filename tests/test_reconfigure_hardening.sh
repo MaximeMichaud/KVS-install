@@ -701,6 +701,12 @@ case "${1:-}" in
         if [[ "$joined" == *' kvs-php sh -c '* &&
             "$joined" == *'IFS= read -r MYSQL_PWD'* &&
             "$joined" == *'exec mariadb "$@"'* ]]; then
+            # What the 11.8 client of the image answers to a server without TLS.
+            if [ "${MOCK_DB_WITHOUT_TLS:-false}" = true ] &&
+                [[ "$joined" != *' --skip-ssl-verify-server-cert '* ]]; then
+                printf '%s\n' 'ERROR 2026 (HY000): TLS/SSL error: SSL is required, but the server does not support it' >&2
+                exit 1
+            fi
             submitted_password=''
             IFS= read -r submitted_password || exit 92
             sql=$(cat)
@@ -1578,6 +1584,11 @@ run_case database-mismatch MOCK_SSL_MISMATCH_COUNT=1
 assert_failure "database state mismatch"
 assert_not_contains "$LAST_DIR/output.log" 'Reconfiguration Complete' \
     "a database mismatch reported success"
+
+# A MariaDB 10.x volume kept from an earlier install serves no TLS.
+create_fixture database-without-tls
+run_case database-without-tls MOCK_DB_WITHOUT_TLS=true
+assert_success "database without TLS: $(tail -n 2 "$LAST_DIR/output.log")"
 
 # The init accepts either quote and spaces in the setup.php of an imported
 # site and keeps the spaces: the project URL must still be found and updated.

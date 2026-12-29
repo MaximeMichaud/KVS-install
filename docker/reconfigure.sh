@@ -702,7 +702,8 @@ fi
 run_mariadb_query() {
     local mode="$1"
     local query="$2"
-    local -a client_args=(-h mariadb -u "$DOMAIN")
+    # A 10.x server serves no TLS, which the 11.8 client refuses by default.
+    local -a client_args=(--skip-ssl-verify-server-cert -h mariadb -u "$DOMAIN")
 
     if [ "$mode" = scalar ]; then
         client_args+=( -N -B )
