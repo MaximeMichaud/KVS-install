@@ -886,7 +886,9 @@ first and goes on, unless it must back up the live database first: then
 repair MariaDB, or pass `--no-backup`. Once its first change is made, it is
 not interrupted; one that fails part way exits 5 and keeps its journal, and
 `kvsctl recover` returns the stack to the version the rollback started
-from. When the previous version is older than 26.12.0, a rollback first
+from. With `--no-backup`, a replay that did not end leaves part of the
+archive in the database: `recover` replays that archive again, from the
+start, before it starts the services. When the previous version is older than 26.12.0, a rollback first
 brings the archives of the KVS backup plugin back under the web root, since
 that version cannot reach the private volume (see
 [Archives of the KVS backup plugin](#archives-of-the-kvs-backup-plugin)).

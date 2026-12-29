@@ -85,6 +85,10 @@ type Journal struct {
 	// Replay is the archive a manual rollback or a restore replays into
 	// the database.
 	Replay string `json:"replay,omitempty"`
+	// Replaying is set by a manual rollback right before Replay goes into
+	// the database, and cleared once it is in whole: in between, the
+	// database holds part of a dump.
+	Replaying bool `json:"replaying,omitempty"`
 	// Env is set on a restore that also puts back the .env the archive
 	// carries.
 	Env bool `json:"env,omitempty"`

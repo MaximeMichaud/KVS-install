@@ -450,6 +450,79 @@ func TestManualRollbackFailingPartWayIsRecovered(t *testing.T) {
 	}
 }
 
+// halfReplay makes the first replay of a dump stop half way: the database
+// holds neither what it held nor what the dump carries.
+func (s *stack) halfReplay() {
+	done := false
+	s.f.with(func(f *fakeDocker) {
+		f.hook = func(f *fakeDocker, req cliRequest) (cliResponse, bool) {
+			if done || req.Args[0] != "exec" || !strings.Contains(string(req.Stdin), "-- holds ") {
+				return cliResponse{}, false
+			}
+			done, f.db = true, "half of a dump"
+			return cliResponse{Stderr: "ERROR 2013 (HY000): Lost connection to server during query\n", Code: 1}, true
+		}
+	})
+}
+
+// A rollback that takes no backup of the live database and whose replay
+// stops half way leaves a database only the archive makes whole again:
+// recover replays it from the start before it starts the version it returns
+// to, and says so, instead of calling a half replayed database healthy.
+func TestManualRollbackWithoutBackupStoppedInItsReplayIsRecovered(t *testing.T) {
+	s := newStack(t, "", rel{version: "1.0.0"}, rel{version: "1.1.0", database: migrates})
+	if err := s.upgrade(s.runner()); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	s.writeData("data-2")
+	s.halfReplay()
+	s.fresh()
+	err := s.rollback(s.runner(func(o *Options) { o.NoBackup = true }))
+	if !errors.Is(err, ErrRollbackFailed) || !strings.Contains(err.Error(), "'kvsctl recover' returns it to 1.1.0, replaying backup-1.0.0-") {
+		t.Errorf("rollback: %v", err)
+	}
+	if db, _, _, _ := s.world(); db != "half of a dump" {
+		t.Fatalf("the database holds %q after the stopped replay", db)
+	}
+
+	s.fresh()
+	if err := s.recover(s.runner(func(o *Options) { o.Yes = false })); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	s.back("1.1.0")
+	if db, _, _, _ := s.world(); db != "data-1" {
+		t.Errorf("recover called the stack healthy on a database that holds %q, want the archive the rollback was replaying", db)
+	}
+	if q := s.rep.questions; len(q) != 1 || !strings.Contains(q[0], "is replayed again, from the start") {
+		t.Errorf("question: %q", q)
+	}
+	_, replays := s.during()
+	onlyMariaDB(t, "replay", replays)
+}
+
+// Once its replay is over, the same rollback leaves a whole database: a
+// failure of its verification is recovered on it, without another replay.
+func TestManualRollbackWithoutBackupFailingAfterItsReplayKeepsTheDatabase(t *testing.T) {
+	s := newStack(t, "", rel{version: "1.0.0"}, rel{version: "1.1.0", database: migrates})
+	if err := s.upgrade(s.runner()); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	s.f.behave(registry+"php:1.0.0-php8.1", behavior{unhealthy: true})
+	s.fresh()
+	if err := s.rollback(s.runner(quick, func(o *Options) { o.NoBackup = true })); !errors.Is(err, ErrRollbackFailed) {
+		t.Fatalf("rollback: %v", err)
+	}
+	s.writeData("data-1 and what was written since")
+	s.fresh()
+	if err := s.recover(s.runner(quick)); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	s.back("1.1.0")
+	if db, replays, _, _ := s.world(); db != "data-1 and what was written since" || len(replays) != 1 {
+		t.Errorf("after recover: database %q, replays %v", db, replays)
+	}
+}
+
 // oneWayUpgraded is a stack that moved from MariaDB 11.8 on 1.0.0 to 12.3
 // on 1.1.0, a one-way upgrade, and wrote data-2 since.
 func oneWayUpgraded(t *testing.T) *stack {

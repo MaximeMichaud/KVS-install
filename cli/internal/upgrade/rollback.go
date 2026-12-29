@@ -164,7 +164,7 @@ func (r *Runner) undo(ctx context.Context, state *instance.State, j *instance.Jo
 			// nothing the stack derived from the database the rollback
 			// had replayed may outlive it.
 			var err error
-			slow, err = r.replayAlone(ctx, "", budget)
+			slow, err = r.replayAlone(ctx, "", budget, nil)
 			return err
 		}
 		if !restore {
@@ -180,7 +180,7 @@ func (r *Runner) undo(ctx context.Context, state *instance.State, j *instance.Jo
 			}
 		}
 		var err error
-		slow, err = r.replayAlone(ctx, j.Backup, budget)
+		slow, err = r.replayAlone(ctx, undoArchive(j), budget, nil)
 		return err
 	}()
 	if err == nil {
@@ -246,7 +246,9 @@ func runOutcome(j *instance.Journal) string {
 // restorePlan decides what a rollback does with the database. The backup
 // is replayed when the run took one and either a one-way run had MariaDB
 // recreated, or compose started on a run that changes the database or was
-// told to replay it. The data files are moved aside first only in the
+// told to replay it. A manual rollback that took none and whose own replay
+// began and did not end left part of its archive in the database: that
+// archive is replayed again. The data files are moved aside first only in the
 // one-way case: a server of the previous series cannot open them. Data
 // files a one-way rollback moved aside and recover moved back leave the
 // database as it was before that rollback. why is the decision as the log
@@ -262,6 +264,8 @@ func restorePlan(state *instance.State, j *instance.Journal, recreated bool) (re
 	switch {
 	case j.DataBack:
 		return false, false, fmt.Sprintf("the data files %s ran with are back in place: the database is left as it is", state.Label(j.From))
+	case j.Backup == "" && j.Replaying:
+		return true, false, fmt.Sprintf("the replay of %s did not end, and no backup was taken before it: it is replayed again, from the start", filepath.Base(j.Replay))
 	case j.Backup == "":
 		return false, false, "no backup was taken, the database is left as it is" + again
 	case j.OneWay && recreated:
@@ -279,6 +283,16 @@ func restorePlan(state *instance.State, j *instance.Journal, recreated bool) (re
 	default:
 		return false, false, fmt.Sprintf("%s does not change the database, it is left as it is", state.Label(j.To))
 	}
+}
+
+// undoArchive is the archive a rollback replays when restorePlan says so:
+// the backup the run took or, for a manual rollback that took none, the
+// archive its own replay left half way.
+func undoArchive(j *instance.Journal) string {
+	if j.Backup == "" && j.Replaying {
+		return j.Replay
+	}
+	return j.Backup
 }
 
 // composeRan reports whether the containers changed since the run the
@@ -328,20 +342,32 @@ func mariadbChanges(a, b map[string]string) bool {
 // it, the cache emptied before the services that read it start and the
 // search indexes built again. An empty archive replays nothing: the data
 // files a rollback moved aside are back in place, which replaces the
-// database all the same. slow names the services the verification that
-// follows gives the database budget.
-func (r *Runner) replayAlone(ctx context.Context, archive string, budget time.Duration) (slow []string, err error) {
+// database all the same. mark, when set, is told right before the dump goes
+// in, and once it is in whole; an error of the first call stops the replay
+// before it begins. slow names the services the verification that follows
+// gives the database budget.
+func (r *Runner) replayAlone(ctx context.Context, archive string, budget time.Duration, mark func(replaying bool) error) (slow []string, err error) {
 	r.log(fmt.Sprintf("starting MariaDB alone: the other services start once the database is in place; MariaDB has %s to be ready (--db-timeout)", shortDuration(budget)))
 	if err := dockerx.Compose(ctx, r.Inst.DockerDir, r.log, "up", "-d", mariadbService); err != nil {
 		return nil, err
 	}
-	if archive == "" {
-		err = r.waitDatabase(ctx, budget)
-	} else {
-		err = r.replay(ctx, archive, budget)
-	}
-	if err != nil {
+	if err := r.waitDatabase(ctx, budget); err != nil {
 		return nil, err
+	}
+	if archive != "" {
+		if mark != nil {
+			if err := mark(true); err != nil {
+				return nil, err
+			}
+		}
+		if err := r.replay(ctx, archive, budget); err != nil {
+			return nil, err
+		}
+		if mark != nil {
+			if err := mark(false); err != nil {
+				return nil, err
+			}
+		}
 	}
 	services, err := dockerx.ActiveServices(ctx, r.Inst.DockerDir)
 	if err != nil {
@@ -429,7 +455,7 @@ func (r *Runner) byHand(err error, state *instance.State, j *instance.Journal, r
 	journal := filepath.Join(r.Inst.StateDir(), "journal.json")
 	msg += "; once the cause is fixed, 'kvsctl recover' runs the rollback again"
 	if restore {
-		msg += fmt.Sprintf("; to finish by hand instead, remove %s and run 'kvsctl restore %s' once MariaDB runs", journal, j.Backup)
+		msg += fmt.Sprintf("; to finish by hand instead, remove %s and run 'kvsctl restore %s' once MariaDB runs", journal, undoArchive(j))
 	} else {
 		msg += fmt.Sprintf("; to finish by hand instead, remove %s once the stack runs %s again", journal, state.Label(j.From))
 	}
@@ -771,7 +797,7 @@ func (r *Runner) Rollback(ctx context.Context, state *instance.State) (err error
 				return partWay(StepRestart, err)
 			}
 		}
-		if slow, err = r.replayAlone(ctx, replay, budget); err != nil {
+		if slow, err = r.replayAlone(ctx, replay, budget, func(replaying bool) error { return r.markReplay(j, replaying) }); err != nil {
 			return partWay(StepRestart, err)
 		}
 	}
@@ -1202,10 +1228,28 @@ func (r *Runner) partWay(ctx context.Context, state *instance.State, j *instance
 	if j.DataFolder != "" {
 		back += fmt.Sprintf(", moving its data files back from %s inside the MariaDB data volume", j.DataFolder)
 	} else if restore, _, _ := restorePlan(state, j, r.recreated(ctx, j)); restore {
-		back += fmt.Sprintf(", replaying %s", filepath.Base(j.Backup))
+		back += fmt.Sprintf(", replaying %s", filepath.Base(undoArchive(j)))
 	}
 	msg := fmt.Sprintf("the rollback to %s failed part way: %s; the stack is in an unknown state: %s", state.Label(j.To), errLine(err), back)
 	return &failure{msg: msg + r.logNote(), cause: err, kind: ErrRollbackFailed}
+}
+
+// markReplay records in the journal that the replay of a manual rollback
+// begins, or that it is over. A replay whose beginning cannot be recorded
+// does not begin; one whose end cannot be is replayed again by recover,
+// which only costs time.
+func (r *Runner) markReplay(j *instance.Journal, replaying bool) error {
+	j.Replaying = replaying
+	err := r.Inst.SaveJournal(j)
+	switch {
+	case err == nil:
+		return nil
+	case replaying:
+		j.Replaying = false
+		return fmt.Errorf("the journal could not be updated, the replay did not begin: %w", err)
+	}
+	r.log("the journal could not be updated, the rollback goes on: " + err.Error())
+	return nil
 }
 
 // recreated reports whether the mariadb container the run began with may
