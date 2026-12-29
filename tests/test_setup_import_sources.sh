@@ -606,6 +606,26 @@ test_zip_names_outside_ascii_reach_the_site() {
     pass "zip member names outside ASCII are read and written as stored in any locale"
 }
 
+# unzip -p takes a member name as a pattern, where [ opens a class.
+test_zip_root_with_pattern_characters_is_peeked() {
+    local layout archive root
+
+    for root in 'site [old]' 'back\up' 'a*b?'; do
+        layout="$TMP_ROOT/layout-zip-pattern"
+        rm -rf "$layout" "$TMP_ROOT/zip-pattern-peek"
+        mkdir -p "$layout/$root"
+        make_site "$layout/$root" "/home/$root"
+        make_dump "$layout/database.sql"
+        archive="$TMP_ROOT/zip-pattern.zip"
+        archive_of "$layout" "$archive"
+        import_archive_list "$archive" unzip > "$TMP_ROOT/zip-pattern.list"
+        [ "$(import_field "$(import_archive_analyze "$TMP_ROOT/zip-pattern.list")" 1)" = "$root/" ] || fail "the zip root must be '$root/'"
+        import_archive_peek "$archive" unzip "$root/" "$TMP_ROOT/zip-pattern-peek" || fail "the peek must find the configuration under '$root/'"
+        cmp -s "$layout/$root/admin/include/setup.php" "$TMP_ROOT/zip-pattern-peek/admin/include/setup.php" || fail "the peek must read the setup.php of '$root/'"
+    done
+    pass "a zip root holding pattern characters is read as a plain name"
+}
+
 test_settle_rejects_linked_import_materials() {
     local layout archive stage destination kind result root dump manifest
 
@@ -3307,6 +3327,7 @@ test_peek_reads_the_config_before_extraction
 test_extraction_settles_the_site_and_takes_the_dump_out
 test_tar_names_outside_ascii_reach_the_site
 test_zip_names_outside_ascii_reach_the_site
+test_zip_root_with_pattern_characters_is_peeked
 test_settle_rejects_linked_import_materials
 test_settle_preserves_complete_entry_names
 test_nested_stage_preserves_site_entries

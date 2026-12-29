@@ -1706,7 +1706,8 @@ import_archive_peek() {
         status=0
         case "$command" in
             unzip)
-                LC_ALL=C.UTF-8 unzip -p "$file" "${root}admin/include/$member" > "$target" 2> "$errors" < /dev/null || status=$?
+                # unzip takes the name as a pattern: [ in it opens a class.
+                LC_ALL=C.UTF-8 unzip -p "$file" "$(import_glob_escape "$root")admin/include/$member" > "$target" 2> "$errors" < /dev/null || status=$?
                 ;;
             7zz|7z|7za)
                 "$command" e -so -p "$file" "${root}admin/include/$member" > "$target" 2> "$errors" < /dev/null || status=$?
