@@ -3849,8 +3849,13 @@ import_ordered_copy() (
     trap 'import_ordered_copy_drop_unread "$work/walk.err" "$destination"; rm -rf -- "$work"' EXIT
     [ -n "$state" ] || state="$work/state"
     # The patterns and the point travel in hexadecimal: the shell of the
-    # old server splits the command line.
+    # old server splits the command line. The walker reads rsync wildcards,
+    # and only the "/*" at the end of a pattern is one.
     for pattern in "$@"; do
+        case "$pattern" in
+            */\*) pattern="$(import_glob_escape "${pattern%/\*}")/*" ;;
+            *) pattern=$(import_glob_escape "$pattern") ;;
+        esac
         hex+=("$(printf '%s' "$pattern" | od -An -v -tx1 | tr -d ' \n')")
     done
     while :; do

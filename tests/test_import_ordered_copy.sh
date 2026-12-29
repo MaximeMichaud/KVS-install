@@ -332,6 +332,31 @@ test_next_run_resumes_and_applies_deletions() {
     pass "the next run resumes after the last chunk, the rsync pass applies changes and deletions"
 }
 
+# The exclusions name entries of the site as they are written: a bracket or
+# a backslash in one is no wildcard. What a chunk brings in spite of its
+# exclusion stays, since rsync never deletes what is excluded.
+test_excluded_names_are_literal() {
+    local destination="$TEST_DIR/dest-names" site="$TEST_DIR/names" status name
+
+    for name in '.c[1]' '.b\x' '.st*r' '.plain'; do
+        mkdir -p "$site/$name/deep"
+        printf 'left behind' > "$site/$name/deep/secret.txt"
+    done
+    mkdir -p "$site/.t[2]"
+    printf 'left behind' > "$site/.t[2]/upload.part"
+    printf 'site' > "$site/index.php"
+    age_tree "$site"
+    : > "$FAKE_SSH_LOG"
+    EXCLUDES=('/.c[1]' '/.b\x' '/.st*r' '/.plain' '/.t[2]/*')
+    status=$(SITE=$site run_import "$destination" "$TEST_DIR/names.out")
+    EXCLUDES=('/tmp/*' '/backup')
+    [ "$status" -eq 0 ] || fail "the transfer failed with status $status: $(cat "$TEST_DIR/names.out")"
+    grep -q 'perl - chunk ' "$FAKE_SSH_LOG" || fail "the ordered copy did not run: $(cat "$TEST_DIR/names.out")"
+    [ "$(cd "$destination" && find . -mindepth 1 | LC_ALL=C sort)" = "$(printf '%s\n' './.t[2]' ./index.php)" ] ||
+        fail "excluded names must stay behind: $(cd "$destination" && find . -type f)"
+    pass "an excluded name with brackets, a backslash or an asterisk stays behind"
+}
+
 # A bad sector on the old server: tar completes the file with zeros, under
 # its real size and time, which the rsync pass takes for a complete copy.
 # The preloaded read() fails past the first 20 kB of the *.damaged files,
@@ -443,5 +468,6 @@ test_ordered_copy_then_rsync
 test_rsync_pass_moves_no_data
 test_lost_connection_resumes_after_the_last_chunk
 test_next_run_resumes_and_applies_deletions
+test_excluded_names_are_literal
 test_read_errors_are_reported
 test_fallbacks
