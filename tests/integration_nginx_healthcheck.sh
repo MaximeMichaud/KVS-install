@@ -90,6 +90,9 @@ cp "$ROOT_DIR/docker/multi-site/docker-compose.site.yml.template" "$TEST_DIR/sit
 # a real site.
 mkdir -p "$TEST_DIR/webroot"
 printf '<?php\n' > "$TEST_DIR/webroot/index.php"
+# A page of the owner whose path only starts like the health check.
+mkdir -p "$TEST_DIR/webroot/health-tips"
+printf 'page-sentinel\n' > "$TEST_DIR/webroot/health-tips/page.html"
 
 # probe_of <layout>: the health check test of the nginx service, as Compose
 # renders it for the layout, one argument per line. "CMD" is dropped: Docker
@@ -220,6 +223,15 @@ check_layout() {
 check_layout single 301
 check_layout primary 200
 check_layout site 200
+
+# The multi-site template answers /health itself, and nothing else.
+for layout in primary site; do
+    body=$(docker exec "${NAME_PREFIX}-$layout" curl -s --max-time 5 -H "Host: $DOMAIN" \
+        http://127.0.0.1/health-tips/page.html)
+    [ "$body" = page-sentinel ] ||
+        fail "$layout: /health-tips/page.html answered '$body' instead of the page"
+done
+echo "PASS: only /health answers the health check"
 
 # PHP-FPM was unreachable all along: a PHP request fails on the layouts that
 # hand it to PHP-FPM, while their health check passed.

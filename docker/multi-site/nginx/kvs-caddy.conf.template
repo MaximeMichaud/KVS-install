@@ -58,7 +58,7 @@ server {
     if ($kvs_private_path) { return 403; }
 
     # Health check for Caddy
-    location /health {
+    location = /health {
         access_log off;
         return 200 'OK';
         add_header Content-Type text/plain;
