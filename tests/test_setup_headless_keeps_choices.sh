@@ -323,4 +323,16 @@ run_case stay-multi headless '' make_multi_env
 RUN_ENV=()
 echo "ok 12 - leaving multi-site mode with Caddy running is refused before the build"
 
+# 13. A misspelt provider in .env became Let's Encrypt, and a certificate was
+# requested for a site meant to stay self-signed. reconfigure.sh refuses it.
+make_misspelt_env() {
+    make_installed_env "$1"
+    sed -i 's/^SSL_PROVIDER=.*/SSL_PROVIDER=self-signed/' "$1"
+}
+REFUSED='ERROR: SSL_PROVIDER=self-signed in .env is not letsencrypt, zerossl or selfsigned'
+run_case misspelt-provider headless '' make_misspelt_env
+assert_env "$ENV_FILE" SSL_PROVIDER self-signed
+REFUSED=''
+echo "ok 13 - a misspelt SSL provider in .env is refused, not replaced"
+
 echo "PASS: setup keeps saved prefix, SSL and cache choices and still names a fresh install"

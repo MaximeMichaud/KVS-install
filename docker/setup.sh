@@ -5286,7 +5286,11 @@ if [[ -z "$SSL_CHOICE" ]]; then
         case "${SSL_PROVIDER:-letsencrypt}" in
             zerossl) SSL_CHOICE=2 ;;
             selfsigned) SSL_CHOICE=3 ;;
-            *) SSL_CHOICE=1 ;;
+            letsencrypt) SSL_CHOICE=1 ;;
+            *)
+                echo -e "${RED}ERROR: SSL_PROVIDER=${SSL_PROVIDER} in .env is not letsencrypt, zerossl or selfsigned${NC}" >&2
+                exit 1
+                ;;
         esac
     else
         echo "  1) Let's Encrypt (recommended, default)"
