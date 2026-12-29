@@ -2654,7 +2654,18 @@ function install_acme.sh() {
     fi
 
     cd /root || exit
-    [ -d /root/acme.sh ] || git clone https://github.com/acmesh-official/acme.sh.git
+    # A whole script tells a complete clone: one stopped by a full disk leaves
+    # its directory, without the script or with a part of it, and every later
+    # run then ended on a self-signed certificate.
+    if [[ ! -s acme.sh/acme.sh ]] || ! sh -n acme.sh/acme.sh 2>/dev/null; then
+        if [[ -e acme.sh ]]; then
+            mv -- acme.sh "$(mktemp -d acme.sh.incomplete.XXXXXX)/" || return 1
+        fi
+        if ! git clone https://github.com/acmesh-official/acme.sh.git; then
+            echo "${red}Could not download acme.sh${normal}" >&2
+            return 1
+        fi
+    fi
     cd ./acme.sh || exit
     local -a server_args=()
     case "$SSL_PROVIDER" in

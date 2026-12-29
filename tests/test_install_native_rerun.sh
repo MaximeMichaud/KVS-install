@@ -532,6 +532,39 @@ CRON
     fail "no default job: $(cat "$case_dir/www-data")"
 }
 
+# git keeps the directory of a clone whose checkout failed, with the part of
+# the script that was written, or none of it. The next runs
+# took it for acme.sh, could not run it and fell back to a self-signed
+# certificate each time.
+incomplete_acme_clone_is_made_again() {
+  acme_step
+  rm "$case_dir/root/acme.sh/acme.sh"
+  echo config >"$case_dir/root/acme.sh/leftover"
+  git() {
+    [[ "$1" == clone && ! -e acme.sh ]] || return 128
+    command mkdir acme.sh
+    printf '#!/bin/sh\ntouch %q\n' "$case_dir/installed" >acme.sh/acme.sh
+    chmod +x acme.sh/acme.sh
+  }
+  install_acme.sh >"$case_dir/log" 2>&1 || fail "the certificate step failed: $(cat "$case_dir/log")"
+  [[ -e "$case_dir/installed" ]] || fail "acme.sh was not installed: $(cat "$case_dir/log")"
+  [[ -n "$(find "$case_dir/root" -name leftover)" ]] || fail "the directory in the way was deleted"
+  # The script itself was cut short.
+  rm "$case_dir/installed"
+  printf '#!/bin/sh\n_info() {\n  echo' >"$case_dir/root/acme.sh/acme.sh"
+  install_acme.sh >"$case_dir/log" 2>&1 || fail "the certificate step failed: $(cat "$case_dir/log")"
+  [[ -e "$case_dir/installed" ]] || fail "a partial acme.sh was used: $(cat "$case_dir/log")"
+  # The complete clone serves the next run.
+  git() { fail "cloned again"; }
+  install_acme.sh >"$case_dir/log" 2>&1 || fail "the certificate step failed: $(cat "$case_dir/log")"
+
+  # Without a clone the step fails and says so.
+  rm "$case_dir/root/acme.sh/acme.sh"
+  git() { return 128; }
+  if (install_acme.sh) >"$case_dir/log" 2>&1; then fail "a failed clone passed"; fi
+  grep -q 'Could not download acme.sh' "$case_dir/log" || fail "a failed clone says nothing"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -547,6 +580,7 @@ run_case "PHP workers sized by hand are kept" php_workers_sized_by_hand_are_kept
 run_case "a run without database_ver keeps the MariaDB series" mariadb_series_is_kept
 run_case "the owner's cron jobs survive a damaged KVS block" owner_cron_jobs_survive
 run_case "the schedule of the site's cron job is kept" site_cron_schedule_is_kept
+run_case "an incomplete acme.sh clone is made again" incomplete_acme_clone_is_made_again
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"
