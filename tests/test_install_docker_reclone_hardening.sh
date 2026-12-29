@@ -1425,19 +1425,21 @@ test_reclone_keeps_the_files_added_to_the_copy() {
   mkdir -p "$upstream/docker/multi-site/caddy/sites"
   touch "$upstream/docker/multi-site/caddy/sites/example.com.caddy.template" "$upstream/docker/dropped.sh"
   command git -C "$upstream" add -A && command git -C "$upstream" commit -q -m second || return 1
-  for case_name in locked killed archive; do
+  for case_name in locked foreign killed archive; do
     command git clone -q "$upstream" "$temp_dir/$case_name/install" || return 1
   done
   command git -C "$upstream" rm -q docker/dropped.sh && command git -C "$upstream" commit -q -m third || return 1
   git() {
     if [[ ${1:-} == clone ]]; then
       command git clone -q "$upstream" "${*: -1}"
+    elif [[ $case_name == foreign ]]; then
+      GIT_TEST_ASSUME_DIFFERENT_OWNER=1 command git "$@"
     else
       command git "$@"
     fi
   }
 
-  for case_name in locked killed archive; do
+  for case_name in locked foreign killed archive; do
     install_dir="$temp_dir/$case_name/install"
     export KVS_INSTALL_DIR="$install_dir" KVS_BACKUP_DIR="$temp_dir/$case_name/backup"
     mkdir -p "$install_dir/docker/kvs-archive"
@@ -1448,7 +1450,16 @@ test_reclone_keeps_the_files_added_to_the_copy() {
       mkdir -p "$install_dir/${path%/*}"
       printf 'added %s\n' "$path" >"$install_dir/$path"
     done
-    if [[ $case_name == archive ]]; then rm -rf "$install_dir/.git"; else touch "$install_dir/.git/index.lock"; fi
+    case $case_name in
+      archive) rm -rf "$install_dir/.git" ;;
+      foreign)
+        # Git ignores the config of another user; the installer must too.
+        printf '#!/bin/bash\ntouch %q\n' "$temp_dir/ran" >"$temp_dir/monitor"
+        chmod +x "$temp_dir/monitor"
+        command git -C "$install_dir" config core.fsmonitor "$temp_dir/monitor"
+        ;;
+      *) touch "$install_dir/.git/index.lock" ;;
+    esac
 
     if [[ $case_name == killed ]]; then
       {
@@ -1473,6 +1484,7 @@ test_reclone_keeps_the_files_added_to_the_copy() {
     for path in "${added[@]}"; do
       grep -qx "added $path" "$install_dir/$path" 2>/dev/null || fail "the re-clone lost $path ($case_name)" || return 1
     done
+    [[ ! -e "$temp_dir/ran" ]] || fail "the installer ran a command of the git config of another user" || return 1
     [[ ! -e "$install_dir/docker/dropped.sh" ]] || fail "a file the repository dropped came back ($case_name)" || return 1
     if [[ $case_name == archive ]]; then
       grep -qx 'added docker/my-notes' "$install_dir".previous.??????/docker/my-notes &&

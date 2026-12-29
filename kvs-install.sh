@@ -3538,12 +3538,13 @@ recover_previous_copy() {
 retire_previous_copy() {
   local install_dir="$1"
   local previous="$1.kvs-install.previous"
-  local -a list=(git -C "$previous" --work-tree="$previous")
+  # The copy may belong to another user: run no command its git config names.
+  local -a list=(git -C "$previous" -c core.fsmonitor=false --work-tree="$previous")
   local -a left=()
   local path kept=0 complete=no
 
   [[ -d "$previous" ]] || return 0
-  if [[ -s "$previous/.git/index" ]] && git --git-dir="$previous/.git" ls-files >/dev/null 2>&1; then
+  if [[ -s "$previous/.git/index" ]] && git -c core.fsmonitor=false --git-dir="$previous/.git" ls-files >/dev/null 2>&1; then
     list+=(--git-dir="$previous/.git" ls-files -z --others)
   else
     list+=(--git-dir="$install_dir/.git" ls-files -z --others --exclude-standard)
@@ -3679,7 +3680,7 @@ branch_to_install() {
   if [[ -z "$branch" ]]; then
     branch=$(git --git-dir="$1/.git" symbolic-ref --quiet --short HEAD 2>/dev/null)
     if [[ -n "$branch" && "$branch" != main ]]; then
-      git -C "$1" --git-dir="$1/.git" ls-remote --exit-code --heads "$2" "refs/heads/$branch" >/dev/null || status=$?
+      git -C "$1" ls-remote --exit-code --heads "$2" "refs/heads/$branch" >/dev/null || status=$?
       ((status != 2)) || branch=main
     fi
   fi
