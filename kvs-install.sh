@@ -386,6 +386,7 @@ function script() {
   run_install_step "Updating package lists" "Package lists updated" aptupdate || return $?
   run_install_step "Installing base packages" "Base packages installed" aptinstall || return $?
   run_install_step "Configuring domain" "Domain configured" whatisdomain || return $?
+  select_php_for_installed_site || return $?
   # Refuse an unusable renewal hook while the existing nginx vhost is live.
   local acme=/root/.acme.sh/acme.sh status
   if [[ ${SSL_PROVIDER:-} != selfsigned ]] && command -v "$acme" >/dev/null; then
@@ -603,6 +604,43 @@ select_php_version_for_archive() {
   php_path=$(php_extension_dir "$PHP") || return 1
 }
 
+# documented_php_version <major> <minor> <patch>: the PHP series of a KVS release.
+documented_php_version() {
+  local version_major="$1" version_minor="$2" version_patch="$3" documented
+
+  documented="7.4"
+  # KVS 7.0.3 archives can target the PHP 8.2 Encoder, incompatible with
+  # PHP 8.1. PHP 8.3 runs those files and is recommended by Kernel Team.
+  if ((version_major > 7 ||
+       (version_major == 7 && (version_minor > 0 || version_patch >= 3)))); then
+    documented="8.3"
+  elif ((version_major > 6 ||
+       (version_major == 6 && version_minor > 2) ||
+       (version_major == 6 && version_minor == 2 && version_patch >= 1))); then
+    documented="8.1"
+  fi
+  echo "$documented"
+}
+
+# A site in place keeps its files, so its own release decides, not the
+# archive's: KVS updates itself from its admin panel while the archive stays
+# the old one, and the PHP of that one refuses the encoded files of the
+# update. A series given or answered for this run stays.
+select_php_for_installed_site() {
+  local include="${KVS_WWW_ROOT:-/var/www}/${DOMAIN:-}/admin/include" installed documented
+  local pattern="s/^[[:space:]]*[\$]config\\[['\"]project_version['\"]\\][[:space:]]*=[[:space:]]*['\"]\([0-9.]*\)['\"].*/\1/p"
+
+  [[ -n "${PHP:-}" && -z "${KVS_PHP_VERSION:-}" && -f "$include/setup_db.php" ]] || return 0
+  [[ "${IONCUBE:-YES}" == YES || "${HEADLESS:-}" == y ]] || return 0
+  installed=$(sed -n "$pattern" "$include/version.php" 2>/dev/null | head -n 1)
+  [[ "$installed" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 0
+  documented=$(documented_php_version "$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))" "$((10#${BASH_REMATCH[3]}))")
+  [[ "$documented" != "$PHP" ]] || return 0
+  echo "KVS $installed is installed for $DOMAIN: PHP $documented instead of the archive's PHP $PHP"
+  PHP="$documented"
+  php_path=$(php_extension_dir "$PHP")
+}
+
 configure_php_for_kvs_archive() {
   local archive="$1"
   local archive_name="${archive##*/}"
@@ -623,17 +661,7 @@ configure_php_for_kvs_archive() {
   version_major=$((10#${BASH_REMATCH[1]}))
   version_minor=$((10#${BASH_REMATCH[2]}))
   version_patch=$((10#${BASH_REMATCH[3]}))
-  documented="7.4"
-  # KVS 7.0.3 archives can target the PHP 8.2 Encoder, incompatible with
-  # PHP 8.1. PHP 8.3 runs those files and is recommended by Kernel Team.
-  if ((version_major > 7 ||
-       (version_major == 7 && (version_minor > 0 || version_patch >= 3)))); then
-    documented="8.3"
-  elif ((version_major > 6 ||
-       (version_major == 6 && version_minor > 2) ||
-       (version_major == 6 && version_minor == 2 && version_patch >= 1))); then
-    documented="8.1"
-  fi
+  documented=$(documented_php_version "$version_major" "$version_minor" "$version_patch")
   select_php_version_for_archive "$documented" \
     "${version_major}.${version_minor}.${version_patch}" || return $?
 }

@@ -565,6 +565,40 @@ incomplete_acme_clone_is_made_again() {
   grep -q 'Could not download acme.sh' "$case_dir/log" || fail "a failed clone says nothing"
 }
 
+# KVS updates itself from its admin panel, the archive in /root stays the old
+# one. PHP went back to the series of that archive, which cannot run the
+# encoded files of the update: the site was down.
+php_follows_the_installed_release() {
+  local step
+  installed_site
+  unset PHP
+  HEADLESS=y IONCUBE=YES SSL_PROVIDER=selfsigned USE_WWW=false KVS_PHP_VERSION="" php_path=""
+  (cd "$case_dir" && mkdir -p src/admin/include &&
+    echo "\$config['project_licence_domain']=\"example.com\";" >src/admin/include/setup.php &&
+    cd src && python3 -m zipfile -c "$KVS_ARCHIVE_DIR/KVS_7.0.2_[example.com].zip" admin) || fail "no test archive"
+  for step in $(declare -f script | grep -o 'run_install_step "[^"]*" "[^"]*" [^ ;]*' | sed 's/.* //'); do
+    [[ "$step" == whatisdomain ]] || eval "$step() { :; }"
+  done
+  setupdone() { :; }
+  aptinstall_php() { echo "$PHP $php_path" >"$case_dir/php-installed"; }
+  # php_for <installed version>
+  php_for() {
+    printf '%s\n' '<?php' "\$config['project_version'] = \"$1\";" >"$site/admin/include/version.php"
+    script >"$case_dir/log" 2>&1 || fail "the run failed: $(tail -5 "$case_dir/log")"
+    cat "$case_dir/php-installed"
+  }
+
+  [[ "$(php_for 7.0.3)" == "8.3 /usr/lib/php/20230831" ]] || fail "KVS 7.0.3 gets PHP $(cat "$case_dir/php-installed")"
+  [[ "$(php_for 7.0.2)" == "8.1 /usr/lib/php/20210902" ]] || fail "KVS 7.0.2 gets PHP $(cat "$case_dir/php-installed")"
+  KVS_PHP_VERSION=8.2
+  [[ "$(php_for 7.0.3)" == "8.2 "* ]] || fail "an explicit PHP is ignored"
+  # No site yet: the archive decides.
+  KVS_PHP_VERSION=""
+  php_for 7.0.3 >/dev/null
+  rm "$site/admin/include/setup_db.php"
+  [[ "$(php_for 7.0.3)" == "8.1 "* ]] || fail "a first run does not follow the archive"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -581,6 +615,7 @@ run_case "a run without database_ver keeps the MariaDB series" mariadb_series_is
 run_case "the owner's cron jobs survive a damaged KVS block" owner_cron_jobs_survive
 run_case "the schedule of the site's cron job is kept" site_cron_schedule_is_kept
 run_case "an incomplete acme.sh clone is made again" incomplete_acme_clone_is_made_again
+run_case "PHP follows the KVS release that is installed" php_follows_the_installed_release
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"
