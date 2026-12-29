@@ -11,7 +11,7 @@ fail() { echo "not ok - $*" >&2; exit 1; }
 pass() { TESTS=$((TESTS + 1)); echo "ok $TESTS - $*"; }
 
 # Source only the production functions, leaving host setup side effects out.
-for name in import_record_transfers import_inspect_cli_package import_cli_inputs_unchanged import_extract_cli_package import_validate_local_materials import_check_site_links import_note_external_search; do
+for name in import_record_transfers import_inspect_cli_package import_cli_inputs_unchanged import_extract_cli_package import_record_site_origin import_validate_local_materials import_check_site_links import_note_external_search; do
     awk -v signature="$name() {" '
         $0 == signature { capture = 1 }
         capture { print }

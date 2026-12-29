@@ -855,6 +855,91 @@ test_the_staged_dump_is_readable_by_the_database_group_only() {
     pass "the staged dump is readable by the database group only"
 }
 
+# The README's directory example: the site already lives in
+# /var/www/<domain>, so the init of the first pass rewrites the very
+# setup.php the next pass reads the old project path and domain from.
+# shellcheck disable=SC2034,SC2329  # Read and called by the extracted setup functions.
+test_a_repeated_in_place_import_still_moves_the_old_server_paths() {
+    local work="$TMP_ROOT/in-place" name stop staged pass_name
+    local site="$work/www/example.com"
+
+    mkdir -p "$work"
+    for name in remove_env_value set_env_value import_record_site_origin import_validate_local_materials \
+        import_inspect_directory import_record_source_domain import_stage_dump; do
+        awk -v signature="$name() {" '$0 == signature { capture = 1 } capture { print } capture && /^}$/ { exit }' \
+            "$REPO_ROOT/docker/setup.sh"
+    done | sed "s#\"/var/www/\$DOMAIN\"#\"$work/www/\$DOMAIN\"#g" > "$work/functions.sh"
+    cat > "$work/common.sh" <<EOF
+KVS_PATH=$site
+log_info() { :; }
+log_warn() { printf '%s\n' "\$1" >&2; }
+log_error() { printf '%s\n' "\$1" >&2; }
+get_project_url() { [ "\${STOP_BEFORE_URL:-no}" != yes ] || exit 9; printf 'https://www.%s\n' "\$DOMAIN"; }
+EOF
+    sed "s|source /init/lib/common.sh|source $work/common.sh|" \
+        "$REPO_ROOT/docker/init/docker-entrypoint.d/10-config-php.sh" > "$work/config.sh"
+
+    in_place_import() {
+        (
+            cd "$work/docker"
+            # shellcheck source=/dev/null
+            source "$work/functions.sh"
+            RED='' GREEN='' YELLOW='' CYAN='' NC=''
+            DOMAIN=example.com IMPORT_MODE=true IMPORT_SOURCE=directory
+            IMPORT_SITE_DIR=$site IMPORT_DB_DUMP="$work/source.sql" IMPORT_STAGING="$work/docker/import"
+            import_check_site_links() { :; }
+            chown() { :; }
+            import_inspect_directory
+            import_record_source_domain
+            import_stage_dump
+            printf '%s\n' "$IMPORT_STAGED_DUMP" > "$work/staged"
+        ) > "$work/output" 2>&1 || fail "$1: the import stopped: $(cat "$work/output")"
+        staged="$work/docker/$(cat "$work/staged")"
+        case "$staged" in
+            *.zst) zstd -dcf "$staged" > "$work/replayed.sql" ;;
+            *) cp "$staged" "$work/replayed.sql" ;;
+        esac
+        grep -Fq "UPDATE \`ktvs_admin_servers\` SET path = CONCAT('/var/www/kvs', SUBSTRING(path, CHAR_LENGTH('/home/old/www') + 1))" \
+            "$work/replayed.sql" || fail "$1: the storage servers keep the paths of the old server"
+        grep -Fxq IMPORT_SOURCE_DOMAIN=old.example.com "$work/docker/.env" ||
+            fail "$1: the init is not told the old domain: $(cat "$work/docker/.env")"
+    }
+
+    # The init stops between the two settings, or runs to its end.
+    for stop in yes no; do
+        rm -rf "$work/docker" "$site"
+        mkdir -p "$work/docker"
+        echo 'DOMAIN=example.com' > "$work/docker/.env"
+        make_site "$site" /home/old/www
+        printf "define('%s','old');\n" DB_LOGIN DB_PASS DB_DEVICE >> "$site/admin/include/setup_db.php"
+        make_dump "$work/source.sql" yes
+        in_place_import 'first pass'
+        STOP_BEFORE_URL=$stop DOMAIN=example.com MARIADB_PASSWORD=test USE_WWW=true \
+            bash "$work/config.sh" > "$work/init.log" 2>&1 || [ "$stop" = yes ] || fail "the init failed: $(cat "$work/init.log")"
+        # The container sees the site directory as /var/www/kvs.
+        sed -i "s#\"$site\"#\"/var/www/kvs\"#" "$site/admin/include/setup.php"
+        grep -Fq "\$config['project_path']=\"/var/www/kvs\";" "$site/admin/include/setup.php" ||
+            fail "the init must have adopted the site: $(cat "$site/admin/include/setup.php")"
+        for pass_name in 'second pass' 'third pass'; do in_place_import "$pass_name"; done
+        [ "$(stat -c %a "$work/docker/import")" = 700 ] || fail 'the import directory must stay private'
+    done
+
+    # Another site put in the same directory speaks for itself.
+    rm -rf "$site"
+    make_site "$site" /srv/other
+    sed -i 's#old.example.com#other.example.com#' "$site/admin/include/setup.php"
+    (in_place_import 'another site') > /dev/null 2>&1 && fail 'the origin of the earlier site was kept for another one'
+    grep -Fq "CHAR_LENGTH('/srv/other')" "$work/replayed.sql" || fail 'the paths of the new site must be moved'
+    # So does one that comes from another installation of this stack.
+    rm -rf "$site"
+    make_site "$site" /var/www/kvs
+    sed -i 's#old.example.com#third.example.com#' "$site/admin/include/setup.php"
+    (in_place_import 'a container site') > /dev/null 2>&1 && fail 'the origin of the earlier site was kept for a container site'
+    if grep -Fq 'SUBSTRING(path' "$work/replayed.sql"; then fail 'a site already at /var/www/kvs has no path to move'; fi
+    unset -f in_place_import
+    pass 'a repeated in-place import still moves the paths and the domain of the old server'
+}
+
 # Imported events exist but do not run while the event scheduler of the
 # stack's MariaDB is off, its default: the setup says so once the replay is
 # verified. The stub answers the count from fixture events and the
@@ -1282,6 +1367,7 @@ test_dump_preparation_stops_after_a_decompression_failure
 test_inspection_names_a_failed_awk
 test_corrupt_or_truncated_compressed_dumps_are_refused
 test_the_staged_dump_is_readable_by_the_database_group_only
+test_a_repeated_in_place_import_still_moves_the_old_server_paths
 test_the_setup_says_when_imported_events_do_not_run
 test_view_bodies_lose_the_old_database_name
 

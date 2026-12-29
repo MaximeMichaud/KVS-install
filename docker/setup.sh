@@ -2706,6 +2706,34 @@ import_record_source_domain() {
     fi
 }
 
+# import_record_site_origin
+# The init writes /var/www/kvs and the new domain into the setup.php of a
+# site imported in place, the only text that named the old project path and
+# domain: a repeated import would then leave the storage paths and URLs of
+# a fresh copy of the old database as they are. Both are kept outside the
+# webroot, and serve again once setup.php holds the values of the init,
+# which writes the path first and may stop before the domain.
+import_record_site_origin() {
+    local record="$IMPORT_STAGING/${DOMAIN}.site-origin" path="" domain="" temporary
+
+    import_same_path "$IMPORT_SITE_DIR" "/var/www/$DOMAIN" || return 0
+    if [ "$IMPORT_SOURCE" = directory ] && [ "$IMPORT_OLD_PATH" = /var/www/kvs ] && [ -f "$record" ]; then
+        { IFS= read -r path && IFS= read -r domain; } < "$record" || path=""
+        if [ -n "$path" ] && { [ "$IMPORT_DETECTED_DOMAIN" = "$(import_url_domain "$DOMAIN")" ] || [ "$IMPORT_DETECTED_DOMAIN" = "$domain" ]; }; then
+            IMPORT_OLD_PATH=$path
+            IMPORT_DETECTED_DOMAIN=$domain
+            return 0
+        fi
+    fi
+    mkdir -p "$IMPORT_STAGING" && chmod 700 "$IMPORT_STAGING" &&
+        temporary=$(mktemp "$IMPORT_STAGING/.site-origin.XXXXXX") || return 1
+    if ! printf '%s\n%s\n' "$IMPORT_OLD_PATH" "$IMPORT_DETECTED_DOMAIN" > "$temporary" ||
+        ! mv -f -- "$temporary" "$record"; then
+        rm -f -- "$temporary"
+        return 1
+    fi
+}
+
 # The site and the dump, once both are on this server: version, prefix,
 # tables, and whether the dump ends where the dump tool left it.
 import_validate_local_materials() {
@@ -2717,6 +2745,10 @@ import_validate_local_materials() {
     IMPORT_TABLES_PREFIX=$(import_field "$site_info" 3)
     IMPORT_SITE_IONCUBE=$(import_field "$site_info" 4)
     IMPORT_DETECTED_DOMAIN=$(import_url_domain "$(import_read_php_config_value "$IMPORT_SITE_DIR/admin/include/setup.php" project_url)")
+    import_record_site_origin || {
+        echo -e "${RED}ERROR: could not record the old path and domain of the site in $IMPORT_STAGING${NC}"
+        exit 1
+    }
     echo "  Site: $IMPORT_SITE_DIR (KVS $IMPORT_SITE_VERSION, project path $IMPORT_OLD_PATH)"
     import_check_site_links
     import_note_external_search
