@@ -510,6 +510,28 @@ CRON
   cmp -s "$case_dir/root" "$case_dir/before" || fail "each run changes root's crontab: $(diff "$case_dir/before" "$case_dir/root")"
 }
 
+# The job of the site was written anew: a log file the owner sends its
+# output to, or another schedule, was back to the default after each run.
+site_cron_schedule_is_kept() {
+  local jobs
+  crontabs
+  : >"$case_dir/root"
+  cat >"$case_dir/www-data" <<'CRON'
+# BEGIN KVS CRON: example.com
+*/2 * * * * cd /var/www/example.com/admin/include && /usr/bin/php8.1 cron.php >> /var/log/kvs/cron.log 2>&1
+# END KVS CRON: example.com
+CRON
+  insert_cronjob >"$case_dir/log" 2>&1 || fail "the cron step failed: $(cat "$case_dir/log")"
+  jobs=$(grep cron.php "$case_dir/www-data")
+  [[ "$jobs" == '*/2 * * * * cd /var/www/example.com/admin/include && /usr/bin/php8.3 cron.php >> /var/log/kvs/cron.log 2>&1' ]] ||
+    fail "the cron job of the site became: $jobs"
+  # A server without the job gets the default one.
+  : >"$case_dir/www-data"
+  insert_cronjob >"$case_dir/log" 2>&1 || fail "the cron step failed: $(cat "$case_dir/log")"
+  grep -Fxq '* * * * * cd /var/www/example.com/admin/include && /usr/bin/php8.3 cron.php > /dev/null 2>&1' "$case_dir/www-data" ||
+    fail "no default job: $(cat "$case_dir/www-data")"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -524,6 +546,7 @@ run_case "MariaDB comes from the repository of the server's architecture" mariad
 run_case "PHP workers sized by hand are kept" php_workers_sized_by_hand_are_kept
 run_case "a run without database_ver keeps the MariaDB series" mariadb_series_is_kept
 run_case "the owner's cron jobs survive a damaged KVS block" owner_cron_jobs_survive
+run_case "the schedule of the site's cron job is kept" site_cron_schedule_is_kept
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

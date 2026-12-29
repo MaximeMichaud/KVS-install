@@ -2837,14 +2837,17 @@ insert_cronjob() {
   ')
 
   # Normalize and merge KVS jobs by domain. Existing www-data entries take
-  # precedence over migrated root entries, and the current domain is rebuilt
-  # with the PHP version selected by this installation.
+  # precedence over migrated root entries. The current domain's entry gets the
+  # PHP version selected by this installation and keeps its schedule and its
+  # output; without one, it is written.
   new_www_data_crontab=$({
     printf '%s\n' "$original_www_data_crontab"
     printf '%s\n' '__KVS_ROOT_CRONTAB__'
     printf '%s\n' "$original_root_crontab"
   } | awk \
     -v current_domain="${DOMAIN,,}" \
+    -v current_dir="/var/www/$DOMAIN/admin/include " \
+    -v current_php="/usr/bin/php$PHP cron.php" \
     -v current_job="* * * * * cd /var/www/$DOMAIN/admin/include && /usr/bin/php$PHP cron.php > /dev/null 2>&1" '
     function kvs_domain(line, offset, remainder, suffix, tail, domain) {
       if (line ~ /^[[:space:]]*#/) return ""
@@ -2879,7 +2882,9 @@ insert_cronjob() {
         if (domain == current_domain) {
           if (!current_emitted) {
             print "# BEGIN KVS CRON: " current_domain
-            print current_job
+            if (index($0, current_dir)) sub(/\/usr\/bin\/php[0-9.]*[[:space:]]+cron\.php/, current_php)
+            else $0 = current_job
+            print
             print "# END KVS CRON: " current_domain
             current_emitted = 1
           }
