@@ -159,4 +159,15 @@ bash "$manager" add one.example > "$work/out" 2>&1 || fail "add one.example"
 printf 'kvs-one-example\t%s\n' "$work/former/one.example" > "$work/containers"
 bash "$manager" stop one.example > "$work/out" 2>&1 || fail "stop after the installation moved"
 
+# A webroot can be a link to another disk: only the link goes, and remove says
+# where the files it did not delete are.
+reset
+mkdir -p "$work/disk/one.example"
+echo 'site data' > "$work/disk/one.example/video"
+ln -s "$work/disk/one.example" "$work/www/one.example"
+bash "$manager" add one.example > "$work/out" 2>&1 || fail "add on a linked webroot"
+printf 'yes\ny\n' | bash "$manager" remove one.example > "$work/out" 2>&1 || fail "remove with a linked webroot"
+[[ ! -L $work/www/one.example && -s $work/disk/one.example/video ]] || fail "remove followed the webroot link"
+grep -Fq "$work/disk/one.example" "$work/out" || fail "remove reported a linked webroot as deleted and kept its files"
+
 echo "Multi-site isolation tests passed"

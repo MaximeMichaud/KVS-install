@@ -2200,8 +2200,15 @@ remove_site() {
         # EOF answers no: the removal must still reach the Caddy reload.
         read -rp "Also remove webroot ${webroot}? [y/N]: " remove_webroot || remove_webroot=""
         if [ "$remove_webroot" = "y" ] || [ "$remove_webroot" = "Y" ]; then
+            # rm deletes a link, not the files on the disk it leads to.
+            local webroot_target=""
+            [ ! -L "$webroot" ] || webroot_target=$(readlink -f -- "$webroot")
             rm -rf "$webroot"
-            log_success "Removed webroot: ${webroot}"
+            if [ -n "$webroot_target" ]; then
+                log_warn "Removed only the link ${webroot}: the site's files are still in ${webroot_target}"
+            else
+                log_success "Removed webroot: ${webroot}"
+            fi
         else
             log_info "Webroot preserved at: ${webroot}"
         fi
