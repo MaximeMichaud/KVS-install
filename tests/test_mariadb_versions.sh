@@ -476,7 +476,7 @@ run_selection() {
     shift 2
     case_dir="$TEST_DIR/d8-$name"
     mkdir -p "$case_dir"
-    printf 'MARIADB_VERSION=%s\nEXTRA=neighbor\n' "${D8_SAVED:-12.3}" > "$case_dir/.env"
+    printf 'MARIADB_VERSION=%s\nEXTRA=neighbor\n' "${D8_SAVED-12.3}" > "$case_dir/.env"
     cp "$case_dir/.env" "$case_dir/before.env"
     (
         cd "$case_dir" || exit 1
@@ -634,3 +634,24 @@ if [ "$status" != 0 ] || ! grep -Fq KVSCTL_KEPT_SERIES "$case_dir/output"; then
     fail "a valid DB_CHOICE on a stack kvsctl manages must leave the series to kvsctl: $(cat "$case_dir/output")"
 fi
 echo 'PASS: a DB_CHOICE outside the offered series stops the setup when .env keeps another series or kvsctl manages it'
+
+# Compose runs its default series for an empty MARIADB_VERSION, and any image
+# tag for the others. Kept as they were, both ended the setup with status 1
+# and no message where it compares the series with the one of the volume.
+D8_SAVED='' run_selection choose-empty '' SELECTION_ENTRY=choose_mariadb_version KEEP_VERSION=Y DB_CHOICE=1
+if [ "$status" != 0 ] || ! grep -Fqx 'MARIADB_VERSION=12.3' "$case_dir/.env"; then
+    fail "an empty MARIADB_VERSION must stand for the default series: $(cat "$case_dir/output")"
+fi
+for saved in lts 11 latest; do
+    D8_SAVED=$saved run_selection "choose-tag-$saved" '' SELECTION_ENTRY=choose_mariadb_version KEEP_VERSION=Y DB_CHOICE=1
+    assert_refused "MARIADB_VERSION=$saved"
+    grep -Fq "MARIADB_VERSION=$saved in .env does not name a MariaDB series" "$case_dir/output" ||
+        fail "MARIADB_VERSION=$saved must be named in the error: $(cat "$case_dir/output")"
+done
+for saved in 11.8.3 10.6; do
+    D8_SAVED=$saved run_selection "choose-tag-$saved" '' SELECTION_ENTRY=choose_mariadb_version KEEP_VERSION=Y DB_CHOICE=1
+    if [ "$status" != 0 ] || ! cmp -s "$case_dir/.env" "$case_dir/before.env"; then
+        fail "MARIADB_VERSION=$saved must be kept: $(cat "$case_dir/output")"
+    fi
+done
+echo 'PASS: a MARIADB_VERSION that names no series is refused, and an empty one takes the default'

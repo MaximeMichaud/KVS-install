@@ -5827,6 +5827,8 @@ choose_mariadb_version() {
         kvsctl_keep_mariadb_series || return 1
         return 0
     fi
+    # Compose runs the default series for an empty value.
+    MARIADB_VERSION=${MARIADB_VERSION:-$MARIADB_DEFAULT_VERSION}
     if [[ -z "$MARIADB_VERSION_CONFIRMED" ]]; then
         if [ "$MARIADB_VERSION" != "$MARIADB_DEFAULT_VERSION" ]; then
             # Skip prompt if KEEP_VERSION already set (headless mode)
@@ -5838,6 +5840,9 @@ choose_mariadb_version() {
             fi
             if [[ "$KEEP_VERSION" =~ ^[Nn]$ ]]; then
                 select_mariadb_version
+            elif [[ ! "$MARIADB_VERSION" =~ ^[0-9]+\.[0-9]+ ]]; then
+                echo -e "${RED}ERROR: MARIADB_VERSION=${MARIADB_VERSION} in .env does not name a MariaDB series, such as ${MARIADB_DEFAULT_VERSION}. Set it to the series of the database.${NC}" >&2
+                return 1
             else
                 echo "Keeping MariaDB ${MARIADB_VERSION}"
             fi
