@@ -176,6 +176,40 @@ cp "$old/week 1.tar.gz" "$sandbox/original"
 refuse 'shorter original'
 grep -Fxq 'first part, second part' "$store/$id/week 1.tar.gz"
 
+# The step of the init image, which setup.sh runs while PHP can still write a
+# backup. The writer keeps its file open: what it writes after the removal of
+# the original would be lost, and the first part would pass for the archive.
+fresh
+mkdir -p "$sandbox/bin" "$site/admin/plugins/backup"
+touch "$site/admin/plugins/backup/backup.php"
+for tool in mountpoint chown; do
+    printf '#!/bin/bash\nexit 0\n' > "$sandbox/bin/$tool"
+done
+printf '#!/bin/bash\nwhile [ "$1" != php ]; do shift; done\nexec "$@"\n' > "$sandbox/bin/setpriv"
+chmod +x "$sandbox"/bin/*
+sed -e "s|^source .*|source '$root/docker/init/lib/common.sh'; KVS_PATH='$site'|" \
+    -e "s|php -n /init/|php -n $root/docker/init/|; s|^store=.*|store='$store'|" \
+    "$root/docker/init/docker-entrypoint.d/65-private-backups.sh" > "$sandbox/step.sh"
+printf 'complete' > "$old/finished.tar.gz"
+touch -d '1 hour ago' "$old/finished.tar.gz"
+touch -d '1 day' "$old/finished.tar.gz.future"
+(
+    exec 3> "$old/current.tar.gz"
+    printf 'first part, ' >&3
+    sleep 3
+    printf 'second part' >&3
+) &
+writer=$!
+until [ -s "$old/current.tar.gz" ]; do sleep 0.1; done
+PATH="$sandbox/bin:$PATH" bash "$sandbox/step.sh"
+wait "$writer"
+[ "$(cat "$(folder)/current.tar.gz")" = 'first part, second part' ] || {
+    echo 'The end of a backup written during the move was lost.' >&2
+    exit 1
+}
+[ "$(cat "$(folder)/finished.tar.gz")" = complete ]
+[ -f "$(folder)/finished.tar.gz.future" ]
+
 for compose in docker-compose.yml multi-site/docker-compose.site.yml.template; do
     docker compose --env-file "$root/docker/.env.example" -f "$root/docker/$compose" \
         --profile setup config --format json | jq -e '

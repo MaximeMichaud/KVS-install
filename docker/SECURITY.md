@@ -142,8 +142,10 @@ migration automatically.
 ```
 
 If migration fails, leave the services stopped and resolve the reported
-problem before repeating the step. It checks SHA-256 hashes before changing
-the settings and removing the old files. Conflicting copies are retained.
+problem before repeating the step. The step waits up to ten minutes for a
+backup that is still being written, then stops without moving anything. It
+checks SHA-256 hashes before changing the settings and removing the old
+files. Conflicting copies are retained.
 Verify the archive list and create a test backup under **Plugins → Backup**.
 For a move, restore or rollback, keep the volume together with the plugin
 settings. A web root copy alone no longer includes the archives. Removing
