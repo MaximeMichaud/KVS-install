@@ -87,4 +87,40 @@ jq -se 'length == 3 and all(.[];
 jq -se '[.[] | .services["kvs-init"].environment.KVS_ADMIN_PASSWORD] | index("fixture")' "$work/models" >/dev/null ||
     fail "start lost KVS_ADMIN_PASSWORD"
 
+# The single-mode primary owns its domain and webroot, whatever its prefix.
+# setup.sh names it without the TLD, so no project or route clashes with add.
+primary() {
+    printf 'DOMAIN=%s\nSITE_PREFIX=kvs-main\nCOMPOSE_PROJECT_NAME=kvs-main\n' "$1" > .env
+    printf 'services: {}\n' > docker-compose.yml
+    mkdir -p "$work/www/main.example"
+    echo 'primary data' > "$work/www/main.example/video"
+    printf 'kvs-main\tkvs-main_mariadb-data\n' >> "$work/volumes"
+}
+for saved in main.example '"Main.Example"'; do
+    reset
+    primary "$saved"
+    if bash "$manager" add main.example > "$work/out" 2>&1; then fail "add took the domain of the single-mode primary ($saved)"; fi
+    grep -Fq 'used by the primary site' "$work/out" || fail "add gave no reason for refusing the primary's domain"
+    [[ ! -e $sites/main.example && ! -e $routes/main.example.caddy ]] || fail "refused add left files"
+    bash "$manager" add other.example > "$work/out" 2>&1 || fail "add next to a single-mode primary"
+done
+# A site an earlier add put on that domain can go, without the webroot.
+reset
+bash "$manager" add main.example > "$work/out" 2>&1 || fail "add before the primary"
+primary main.example
+printf 'yes\ny\n' | bash "$manager" remove main.example > "$work/out" 2>&1 || fail "remove of a site on the primary's domain"
+[[ $(cat "$work/www/main.example/video") == 'primary data' ]] || fail "remove deleted the webroot of the primary"
+[[ ! -e $sites/main.example ]] || fail "remove kept the site directory"
+# docker/.env can name a domain that no primary uses, or no longer.
+reset
+primary main.example
+: > "$work/volumes"
+bash "$manager" add main.example > "$work/out" 2>&1 || fail "add on the domain of a primary that is gone"
+# Its own webroot still goes on request.
+reset
+primary main.example
+bash "$manager" add other.example > "$work/out" 2>&1 || fail "add other.example"
+printf 'yes\ny\n' | bash "$manager" remove other.example > "$work/out" 2>&1 || fail "remove other.example"
+[[ ! -e $work/www/other.example ]] || fail "remove kept a webroot it was told to delete"
+
 echo "Multi-site isolation tests passed"

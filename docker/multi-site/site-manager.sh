@@ -483,6 +483,16 @@ ensure_site_prefix_available() {
     done
 }
 
+# Whether the primary recorded in docker/.env as project <prefix> serves
+# <domain> and is installed: its webroot is /var/www/<domain>, the path a
+# managed site of that domain uses. Return 1 if not, 2 on a query error.
+primary_holds_domain() {
+    local installed
+    installed=$(env_file_value "$INSTALLATION_ENV_FILE" DOMAIN)
+    [ "${installed,,}" = "$1" ] || return 1
+    compose_project_exists "$2"
+}
+
 # A new site's project must belong to no other stack. The primary's own
 # registration (primary-config) does not come here: its prefix is the one
 # docker/.env records and its containers already exist on a single to multi
@@ -497,6 +507,15 @@ ensure_new_site_project_free() {
     single_primary=$(single_mode_primary_prefix) || return 1
     if [ -n "$single_primary" ] && [ "$single_primary" = "$requested_prefix" ]; then
         log_error "Site prefix ${requested_prefix} is used by the primary site recorded in docker/.env"
+        return 1
+    fi
+
+    # setup.sh leaves the TLD out of the primary's default prefix, so neither
+    # the project nor the route of a single-mode primary clashes with ours.
+    if primary_holds_domain "$requested_domain" "$single_primary"; then
+        log_error "Domain ${requested_domain} is used by the primary site recorded in docker/.env"
+        return 1
+    elif [ "$?" -ne 1 ]; then
         return 1
     fi
 
@@ -2117,7 +2136,11 @@ remove_site() {
     log_success "Removed site directory"
 
     # Remove webroot (ask first)
-    if [ -d "$webroot" ]; then
+    local primary_status=0
+    primary_holds_domain "$domain" "$single_primary" || primary_status=$?
+    if [ -d "$webroot" ] && [ "$primary_status" -ne 1 ]; then
+        log_info "Webroot preserved at: ${webroot} (the primary site recorded in docker/.env uses this domain)"
+    elif [ -d "$webroot" ]; then
         # EOF answers no: the removal must still reach the Caddy reload.
         read -rp "Also remove webroot ${webroot}? [y/N]: " remove_webroot || remove_webroot=""
         if [ "$remove_webroot" = "y" ] || [ "$remove_webroot" = "Y" ]; then
