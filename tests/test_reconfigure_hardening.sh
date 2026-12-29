@@ -851,6 +851,15 @@ case "${1:-}" in
             record_query_kind other "$query_bytes"
             exit 0
         fi
+        # Run the PHP code for real on a copy of the site files.
+        if [ -n "${MOCK_SITE_ROOT:-}" ] && [[ "$joined" == *' kvs-php php -r '* ]]; then
+            variables=()
+            while [ "$1" != kvs-php ]; do
+                [ "$1" != -e ] || variables+=("${2//\/var\/www\/kvs/$MOCK_SITE_ROOT}")
+                shift
+            done
+            exec env "${variables[@]}" php -r "${4//\/var\/www\/kvs/$MOCK_SITE_ROOT}"
+        fi
         if [[ "$joined" == *' KVS_SNAPSHOT_PATH='*' kvs-php php -r '* ]]; then
             if [[ "$joined" == *'/admin/include/setup.php'* ]]; then
                 cat "${MOCK_STATE:?}/setup-current"
@@ -1553,6 +1562,32 @@ run_case database-mismatch MOCK_SSL_MISMATCH_COUNT=1
 assert_failure "database state mismatch"
 assert_not_contains "$LAST_DIR/output.log" 'Reconfiguration Complete' \
     "a database mismatch reported success"
+
+# The init accepts either quote and spaces in the setup.php of an imported
+# site and keeps the spaces: the project URL must still be found and updated.
+create_fixture setup-php-forms
+mkdir -p "$TEST_ROOT/setup-php-forms/site/admin/include"
+setup_php="$TEST_ROOT/setup-php-forms/site/admin/include/setup.php"
+for assignment in \
+    "\$config['project_url']=\"https://old.example.org\";" \
+    "\$config['project_url'] = \"https://old.example.org\";" \
+    "\$config[\"project_url\"]	= 'https://old.example.org' ;"; do
+    printf '%s\n' '<?php' "\$config['project_title'] = 'Site';" "$assignment" \
+        "\$config['project_url_scheme'] = 'https';" > "$setup_php"
+    run_case setup-php-forms MOCK_SITE_ROOT="$TEST_ROOT/setup-php-forms/site"
+    assert_success "setup.php line ${assignment}: $(tail -n 2 "$LAST_DIR/output.log")"
+    # shellcheck disable=SC2016  # The dollar sign is part of the PHP text.
+    assert_eq 'https://7.0.2.example.org|Site|https' \
+        "$(php -r 'require $argv[1]; echo implode("|", [$config["project_url"], $config["project_title"], $config["project_url_scheme"]]);' "$setup_php")" \
+        "setup.php line ${assignment} was not updated alone"
+done
+# A value the script cannot rewrite is refused and left as it is.
+printf '%s\n' '<?php' "\$config['project_url'] = getenv('SITE_URL');" > "$setup_php"
+cp "$setup_php" "$TEST_ROOT/setup-php-computed"
+run_case setup-php-forms MOCK_SITE_ROOT="$TEST_ROOT/setup-php-forms/site"
+assert_failure "computed project_url"
+assert_eq "$(<"$TEST_ROOT/setup-php-computed")" "$(<"$setup_php")" \
+    "a computed project_url was changed"
 
 # An imported site may keep all its storage on other hosts (a CDN, a separate
 # storage server), which the init accepts: no storage URL names this site.

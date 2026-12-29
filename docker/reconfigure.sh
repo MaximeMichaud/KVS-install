@@ -848,19 +848,17 @@ update_php_file_guarded() {
                 if (!is_string($contents) || !is_array($stat)) exit(5);
 
                 if ($kind === "setup") {
-                    $quote = chr(39);
-                    $prefix = "\$config[" . $quote . "project_url" . $quote . "]=\"";
-                    $offset = 0;
-                    $replacements = 0;
-                    while (($start = strpos($contents, $prefix, $offset)) !== false) {
-                        $valueStart = $start + strlen($prefix);
-                        $valueEnd = strpos($contents, "\"", $valueStart);
-                        if ($valueEnd === false) exit(6);
-                        $contents = substr($contents, 0, $valueStart) . $projectUrl .
-                            substr($contents, $valueEnd);
-                        $offset = $valueStart + strlen($projectUrl) + 1;
-                        $replacements++;
-                    }
+                    # The forms the init accepts: either quote, any spacing.
+                    $pattern = "/(\\\$config\s*\[\s*[\x27\"]project_url[\x27\"]\s*\]\s*=\s*)" .
+                        "(?:\"[^\"]*\"|\x27[^\x27]*\x27)/";
+                    $contents = preg_replace_callback(
+                        $pattern,
+                        static fn(array $match): string => $match[1] . "\"" . $projectUrl . "\"",
+                        $contents,
+                        -1,
+                        $replacements
+                    );
+                    if (!is_string($contents)) exit(6);
                     if ($replacements < 1) exit(6);
                     $targetMode = $stat["mode"] & 07777;
                 } else {
@@ -2163,10 +2161,10 @@ fi
 if ! docker exec --user 1000:1000 -e PROJECT_URL="$SERVER_URL" \
     "$PHP_CONTAINER" php -r '
         $file = "/var/www/kvs/admin/include/setup.php";
-        $needle = "\$config[" . chr(39) . "project_url" . chr(39) . "]=\"" .
-            getenv("PROJECT_URL") . "\"";
+        $pattern = "/\\\$config\s*\[\s*[\x27\"]project_url[\x27\"]\s*\]\s*=\s*\"" .
+            preg_quote(getenv("PROJECT_URL"), "/") . "\"/";
         $contents = @file_get_contents($file);
-        exit(is_string($contents) && strpos($contents, $needle) !== false ? 0 : 1);
+        exit(is_string($contents) && preg_match($pattern, $contents) === 1 ? 0 : 1);
     '; then
     echo -e "${RED}Failed to verify the KVS project URL${NC}"
     exit 1
