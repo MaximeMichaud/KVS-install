@@ -1039,6 +1039,44 @@ test_sql_import_checks_perl_before_confirmation() {
     pass 'SQL imports check the host Perl package before preparation or transfer'
 }
 
+# A setup killed while it prepares a native bundle leaves the whole database
+# in mariadb/init under a name nothing else looks for: the next import
+# removes it before it checks the free space.
+# shellcheck disable=SC2034,SC2329  # Variables and stubs for the sourced functions.
+test_a_repeated_import_reclaims_a_killed_native_preparation() {
+    local work="$TMP_ROOT/killed-native" leader start
+
+    mkdir -p "$work/mariadb/init/10-kvs-import-native"
+    cat > "$work/prepare.sh" <<EOF
+#!/bin/bash
+source "$REPO_ROOT/docker/lib/import.sh"
+source "$REPO_ROOT/docker/lib/native-import.sh"
+native_import_archive_check() { echo rows > "\${2%/list}/payload.sql"; : > "$work/started"; sleep 30; }
+cd "$work" || exit 1
+native_import_prepare bundle.tar ktvs_ 7.0.2 /home/old/www /var/www/kvs mariadb/init/new-native token example.com 1
+EOF
+    setsid bash "$work/prepare.sh" > "$work/output" 2>&1 &
+    leader=$!
+    start=$SECONDS
+    until [ -e "$work/started" ] || [ $((SECONDS - start)) -ge 30 ]; do sleep 0.1; done
+    [ -e "$work/started" ] || fail "the native preparation did not start: $(cat "$work/output")"
+    kill -KILL -- "-$leader"
+    wait "$leader" 2>/dev/null || true
+    [ -n "$(find "$work/mariadb/init" -name payload.sql)" ] || fail 'the killed preparation must leave its work, or this test proves nothing'
+    (
+        cd "$work"
+        # shellcheck source=/dev/null
+        source <(sed -n '/^select_import_source() {$/,/^}$/p' "$REPO_ROOT/docker/setup.sh")
+        HEADLESS=y IMPORT_MODE=true IMPORT_SOURCE=archive CYAN='' NC='' IMPORT_CHOICE=''
+        import_check_completed() { :; }
+        import_inspect_archive() { find mariadb/init -name payload.sql > at-inspection; exit 0; }
+        select_import_source
+    ) > "$work/output" 2>&1 || fail "the import was not inspected: $(cat "$work/output")"
+    [ ! -s "$work/at-inspection" ] || fail "the database copy of a killed run is still there: $(cat "$work/at-inspection")"
+    [ -d "$work/mariadb/init/10-kvs-import-native" ] || fail 'a published stage is not removed before the import is confirmed'
+    pass 'a repeated import reclaims a killed native preparation'
+}
+
 test_dump_mode_preserves_invalid_dates_and_zero_ids() {
     local dump="$TMP_ROOT/mode.sql" prepared="$TMP_ROOT/prepared-mode.sql"
     local save="/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;"
@@ -1346,6 +1384,7 @@ test_ngram_modes_and_client_delimiters
 test_ngram_only_changes_index_options
 test_ngram_indexes_keep_their_columns_and_use_the_default_parser
 test_sql_import_checks_perl_before_confirmation
+test_a_repeated_import_reclaims_a_killed_native_preparation
 test_dump_mode_preserves_invalid_dates_and_zero_ids
 test_dump_mode_allows_invalid_dates_after_the_header
 test_php_config_values_are_read_as_kvs_writes_them

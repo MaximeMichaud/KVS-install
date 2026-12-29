@@ -2602,7 +2602,7 @@ refuse_unbuildable_kvs_php() {
 # The questionnaire: which source, then what it holds. Headless runs come
 # here with the source already chosen through the environment.
 select_import_source() {
-    local answer chosen=no
+    local answer chosen=no unfinished
 
     if [ -z "$IMPORT_SOURCE" ] && [ "${HEADLESS:-}" != "y" ]; then
         echo ""
@@ -2673,6 +2673,14 @@ select_import_source() {
     if [ "$chosen" = yes ]; then
         preflight_kernel_writeback_warning "$(uname -r 2>/dev/null)"
     fi
+    # What native_import_prepare was unpacking when an earlier run was killed:
+    # a copy of the whole database that MariaDB never reads, and the room the
+    # inspection is about to check for.
+    for unfinished in mariadb/init/.native-import.??????; do
+        [ -d "$unfinished" ] && [ ! -L "$unfinished" ] || continue
+        echo "  Removing the unfinished database preparation of an earlier run: $unfinished"
+        rm -rf -- "$unfinished" || exit 1
+    done
     case "$IMPORT_SOURCE" in
         archive) import_inspect_archive ;;
         directory) import_inspect_directory ;;
