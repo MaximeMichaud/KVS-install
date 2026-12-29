@@ -4202,14 +4202,15 @@ preflight_free_disk_gb() {
             break
         fi
     done
-    docker_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)
+    # Without the daemon, which preflight_checks reports, only the site is measured.
+    docker_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null) || docker_root=""
     if [ -n "$docker_root" ] && [ -d "$docker_root" ]; then
         paths+=("$docker_root")
     fi
     # Docker 29 stores images through the containerd snapshotter, under the
     # containerd root and not under the Docker root directory. Moving only
     # data-root leaves the image store on the system disk.
-    driver_type=$(docker info --format '{{range .DriverStatus}}{{if eq (index . 0) "driver-type"}}{{index . 1}}{{end}}{{end}}' 2>/dev/null)
+    driver_type=$(docker info --format '{{range .DriverStatus}}{{if eq (index . 0) "driver-type"}}{{index . 1}}{{end}}{{end}}' 2>/dev/null) || driver_type=""
     if [[ "$driver_type" == io.containerd.snapshotter.* ]]; then
         containerd_root=$(sed -n 's/^root[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' \
             "${CONTAINERD_CONFIG_FILE:-/etc/containerd/config.toml}" 2>/dev/null | head -n 1)
@@ -4346,12 +4347,16 @@ preflight_checks() {
 
     # 1. Docker installed
     if command -v docker >/dev/null 2>&1; then
-        local docker_version
+        local docker_version daemon_error
         docker_version=$(docker --version | grep -oP '\d+\.\d+\.\d+' | head -1)
         echo -e "${GREEN}✓${NC} Docker installed: ${docker_version}"
         if docker_is_the_snap; then
             echo -e "${RED}✗${NC} Docker comes from the snap store: its confinement reaches files under /home only, and this stack mounts /var/www and $PWD into the containers"
             echo "  Replace it with Docker Engine: snap remove docker, then curl -fsSL https://get.docker.com | sh, and run the setup again"
+            critical_failed=$((critical_failed + 1))
+        elif ! daemon_error=$(docker info --format '{{.ServerVersion}}' 2>&1 >/dev/null); then
+            echo -e "${RED}✗${NC} The Docker daemon does not answer: ${daemon_error}"
+            echo "  Start it (systemctl start docker), then run the setup again"
             critical_failed=$((critical_failed + 1))
         fi
     else

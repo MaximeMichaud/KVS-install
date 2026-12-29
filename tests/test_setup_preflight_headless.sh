@@ -23,9 +23,10 @@ awk '
 grep -q '^preflight_checks() {' "$WORK/preflight.sh" || fail "preflight_checks is not defined in docker/setup.sh"
 grep -q '^prompt_read() {' "$WORK/preflight.sh" || fail "prompt_read is not defined in docker/setup.sh"
 
-# preflight <warning: internet|disk|none> <HEADLESS> <PREFLIGHT_BYPASS> <DEV_MODE>:
+# preflight <warning: internet|disk|none> <HEADLESS> <PREFLIGHT_BYPASS> <DEV_MODE> [code]:
 # the checks under set -e, as the setup runs them, on a host whose only
-# problem is the given warning. Prints the output, then exit=<status>.
+# problem is the given warning, or what the code replaces. Prints the output,
+# then exit=<status>.
 preflight() {
     # shellcheck disable=SC2016
     bash -c '
@@ -48,6 +49,7 @@ preflight() {
         uname() { echo 7.2.9; }
         preflight_free_disk_gb() { if [ "$WARNING" = disk ]; then echo "5 /"; else echo "40 /"; fi; }
         check_internet() { [ "$WARNING" != internet ]; }
+        eval "${6:-}"
         preflight_checks
         echo "the setup went on"
     ' _ "$WORK/preflight.sh" "$@" 2>&1
@@ -92,6 +94,28 @@ out=$(preflight internet '' '' '' < /dev/null)
 grep -qx 'exit=1' <<< "$out" || fail "an interactive run at the end of its input must stop, got: $out"
 grep -q 'no answer left on standard input' <<< "$out" || fail "the end of the input must be named, got: $out"
 pass "an interactive run asks, and names the end of its input"
+
+# A stopped Docker daemon: the client and its plugins answer, "docker info"
+# does not. The disk check read nothing from it, and ended the setup with
+# status 1 right after "Docker buildx installed", with no reason.
+sed -n '/^preflight_free_disk_gb() {/,/^}/p' "$ROOT_DIR/docker/setup.sh" > "$WORK/disk.sh"
+grep -q '^preflight_free_disk_gb() {' "$WORK/disk.sh" || fail "preflight_free_disk_gb is not defined in docker/setup.sh"
+# shellcheck disable=SC2016
+out=$(DISK_FUNCTIONS="$WORK/disk.sh" preflight none y y '' '
+    source "$DISK_FUNCTIONS"
+    docker() {
+        case "$1" in
+            --version) echo "Docker version 29.0.0, build test" ;;
+            compose) echo "Docker Compose version v2.40.0" ;;
+            info) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; return 1 ;;
+        esac
+    }' < /dev/null)
+grep -qx 'exit=1' <<< "$out" || fail "a stopped daemon must stop the setup, got: $out"
+grep -q 'The Docker daemon does not answer: Cannot connect to the Docker daemon' <<< "$out" ||
+    fail "a stopped daemon must be named, got: $out"
+grep -q 'Disk space: [0-9]* GB available' <<< "$out" || fail "the other checks must still run without the daemon, got: $out"
+grep -q 'Critical requirements missing' <<< "$out" || fail "a stopped daemon must be a critical failure, got: $out"
+pass "a stopped Docker daemon is named before anything is changed"
 
 # The headless variables of the README name PREFLIGHT_BYPASS, which a
 # headless run with a warning now needs to go on (the error points at it).
