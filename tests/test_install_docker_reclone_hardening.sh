@@ -585,15 +585,15 @@ test_failed_swap_puts_the_kvsctl_data_back() {
   rm -rf "$install_dir/.git"
   seed_kvsctl_data "$install_dir"
   before=$(kvsctl_data_identity "$install_dir")
-  # The installed copy cannot be removed: a file in it is immutable, say.
-  rm() {
-    [[ ${*: -1} != "$install_dir" ]] || return 1
-    command rm "$@"
+  # The installed copy cannot be moved out of the way.
+  mv() {
+    [[ ${*: -2:1} != "$install_dir" ]] || return 1
+    command mv "$@"
   }
 
   (dockerInstall) >"$temp_dir/out" 2>&1
   status=$?
-  unset -f rm
+  unset -f mv
 
   [[ $status -ne 0 ]] || fail "dockerInstall went on although the copy could not be replaced" || return 1
   [[ "$(cat "$install_dir/docker/docker-compose.yml")" == "services: {}" ]] ||
@@ -610,14 +610,13 @@ test_failed_swap_puts_the_kvsctl_data_back() {
 # terminal, a kill) first moves the files of kvsctl back into whatever copy
 # stands there, then stops the installer with the status of the signal:
 # the old copy while they move aside (Ctrl-C reaches the subshell that
-# moves them too) and before it is removed, an installation directory that
-# holds them alone once it is gone, the new copy while they go back. The
-# .env and the archive stay in the installation whatever the moment: the
-# new copy takes them before it replaces the old one (an interrupt as they
-# go into it leaves the old copy), and once the old copy is gone they go
-# back into the installation directory, the backup named. The installer
-# run again without that backup (under /tmp by default, which a reboot may
-# empty) keeps them instead of writing a new .env.
+# moves them too), before it is renamed and once it is (it goes back), the
+# new copy once it is in place and while they go back. The .env and the
+# archive stay in the installation whatever the moment: the new copy takes
+# them before it replaces the old one (an interrupt as they go into it
+# leaves the old copy). The installer run again without the backup (under
+# /tmp by default, which a reboot may empty) keeps them instead of writing
+# a new .env.
 test_interrupted_swap_moves_the_kvsctl_data_back() {
   local temp_dir
   local status
@@ -630,7 +629,7 @@ test_interrupted_swap_moves_the_kvsctl_data_back() {
 
   git() { git_that_clones_only "$@"; }
 
-  for moment in restoring moving-aside set-aside removed moving-back; do
+  for moment in restoring moving-aside set-aside removed replaced moving-back; do
     install_dir="$temp_dir/$moment/install"
     export KVS_INSTALL_DIR="$install_dir"
     export KVS_BACKUP_DIR="$temp_dir/$moment/backup"
@@ -658,16 +657,23 @@ test_interrupted_swap_moves_the_kvsctl_data_back() {
         ;;
       set-aside)
         expected=143
-        rm() {
-          [[ ${*: -1} != "$install_dir" ]] || kill -TERM "$installer_pid"
-          command rm "$@"
+        mv() {
+          [[ ${*: -2:1} != "$install_dir" ]] || kill -TERM "$installer_pid"
+          command mv "$@"
         }
         ;;
       removed)
         expected=129
-        rm() {
-          command rm "$@" || return
-          [[ ${*: -1} != "$install_dir" ]] || kill -HUP "$installer_pid"
+        mv() {
+          command mv "$@" || return
+          [[ ${*: -2:1} != "$install_dir" ]] || kill -HUP "$installer_pid"
+        }
+        ;;
+      replaced)
+        expected=143
+        mv() {
+          command mv "$@" || return
+          [[ ${*: -1} != "$install_dir" ]] || kill -TERM "$installer_pid"
         }
         ;;
       moving-back)
@@ -681,7 +687,7 @@ test_interrupted_swap_moves_the_kvsctl_data_back() {
 
     (installer_pid=$BASHPID && dockerInstall) >"$temp_dir/out" 2>&1
     status=$?
-    unset -f mv rm cp
+    unset -f mv cp
 
     [[ $status -eq $expected ]] ||
       fail "the installer did not stop with status $expected ($moment, status $status): $(cat "$temp_dir/out")" || return 1
@@ -689,6 +695,8 @@ test_interrupted_swap_moves_the_kvsctl_data_back() {
       fail "the files of kvsctl are not back in the installation ($moment): $(find "$temp_dir/$moment" -path '*/.git' -prune -o -print)" || return 1
     [[ -z "$(find "$temp_dir/$moment" -mindepth 1 -maxdepth 1 -name 'install.kvsctl.*')" ]] ||
       fail "the files of kvsctl were left beside the installation ($moment): $(ls -A "$temp_dir/$moment")" || return 1
+    [[ ! -e "$install_dir.kvs-install.previous" ]] ||
+      fail "the old copy was left beside the installation ($moment): $(ls -A "$temp_dir/$moment")" || return 1
     grep -qx 'MARIADB_PASSWORD=secret' "$install_dir/docker/.env" 2>/dev/null ||
       fail "the installation lost its .env ($moment): $(find "$temp_dir/$moment" -path '*/.git' -prune -o -print)" || return 1
     [[ -f "$install_dir/docker/kvs-archive/KVS_7.0.2_[example.com].zip" ]] ||
@@ -700,22 +708,14 @@ test_interrupted_swap_moves_the_kvsctl_data_back() {
       grep -Fq "User data also remains in $KVS_BACKUP_DIR" "$temp_dir/out" ||
         fail "the installer did not name the backup of the .env and the archive ($moment): $(cat "$temp_dir/out")" || return 1
     fi
-    [[ $moment == removed ]] || ! grep -Fq 'Put back into' "$temp_dir/out" ||
+    ! grep -Fq 'Put back into' "$temp_dir/out" ||
       fail "the installer put back a .env or an archive the installation still had ($moment): $(cat "$temp_dir/out")" || return 1
     case $moment in
-      restoring | moving-aside | set-aside)
+      restoring | moving-aside | set-aside | removed)
         [[ "$(cat "$install_dir/docker/docker-compose.yml")" == "services: {}" ]] ||
           fail "the old copy is not what stands in the installation ($moment)" || return 1
         ;;
-      removed)
-        [[ "$(find "$install_dir" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd' ')" == "backups docker kvsctl" ]] ||
-          fail "the installation directory holds more than the files of kvsctl and the user data: $(ls -A "$install_dir")" || return 1
-        [[ "$(find "$install_dir/docker" -mindepth 1 -printf '%P\n' | sort | paste -sd' ')" == ".env kvs-archive kvs-archive/KVS_7.0.2_[example.com].zip" ]] ||
-          fail "the docker directory holds more than the .env and the archive: $(find "$install_dir/docker")" || return 1
-        grep -Fq "Put back into $install_dir/docker what the update had saved in $KVS_BACKUP_DIR: .env kvs-archive/KVS_7.0.2_[example.com].zip" "$temp_dir/out" ||
-          fail "the installer did not say it put the .env and the archive back: $(cat "$temp_dir/out")" || return 1
-        ;;
-      moving-back)
+      replaced | moving-back)
         [[ "$(cat "$install_dir/docker/docker-compose.yml")" == "fresh" ]] ||
           fail "the new copy is not what stands in the installation ($moment)" || return 1
         ;;
@@ -736,6 +736,72 @@ test_interrupted_swap_moves_the_kvsctl_data_back() {
   done
 }
 
+# A kill -9 or a power cut runs no trap. Wherever it falls in the swap, the
+# next run finds a whole copy with the .env and the archive of the site,
+# without the backup of the run that died (a reboot empties /tmp), and goes
+# on. After a power cut Docker starts the containers first, and makes empty
+# directories in place of the files it mounts (restarted); what a person put
+# there meanwhile is kept, named (occupied).
+test_killed_swap_is_finished_by_the_next_run() {
+  local temp_dir moment install_dir before status
+  temp_dir=$(mktemp -d)
+  trap 'rm -rf "$temp_dir"' RETURN
+
+  git() { git_that_clones_only "$@"; }
+
+  for moment in removed restarted occupied replaced; do
+    install_dir="$temp_dir/$moment/install"
+    export KVS_INSTALL_DIR="$install_dir"
+    export KVS_BACKUP_DIR="$temp_dir/$moment/backup"
+    seed_installation "$install_dir"
+    rm -rf "$install_dir/.git"
+    seed_kvsctl_data "$install_dir"
+    before=$(kvsctl_data_identity "$install_dir")
+
+    # Right after the old copy leaves its place, or after the new one takes it.
+    {
+      (
+        rm() {
+          command rm "$@" || return
+          [[ $moment == replaced || ${*: -1} != "$install_dir" ]] || kill -KILL "$BASHPID"
+        }
+        mv() {
+          local moved=${*: -2:1}
+          [[ $moment != replaced ]] || moved=${*: -1}
+          command mv "$@" || return
+          [[ $moved != "$install_dir" ]] || kill -KILL "$BASHPID"
+        }
+        dockerInstall
+      ) >"$temp_dir/out" 2>&1
+    } 2>/dev/null
+    status=$?
+    [[ $status -eq 137 ]] || fail "the installer was not killed in the swap ($moment, status $status): $(cat "$temp_dir/out")" || return 1
+    case $moment in
+      restarted) mkdir -p "$install_dir/docker/nginx/nginx.conf" "$install_dir/conf/nginx/globals" ;;
+      occupied)
+        mkdir -p "$install_dir/docker"
+        printf 'mine\n' >"$install_dir/docker/notes"
+        ;;
+    esac
+
+    rm -rf "$KVS_BACKUP_DIR"
+    (wait_for_complete_kvs_archive() { return 1; }; HEADLESS=y dockerInstall) >"$temp_dir/out" 2>&1
+    status=$?
+    [[ $status -eq 0 ]] || fail "the next run failed ($moment, status $status): $(cat "$temp_dir/out")" || return 1
+    grep -q 'setup-ran' "$temp_dir/out" || fail "the setup did not run ($moment): $(cat "$temp_dir/out")" || return 1
+    grep -qx 'MARIADB_PASSWORD=secret' "$install_dir/docker/.env" ||
+      fail "the next run wrote a new .env ($moment): $(cat "$install_dir/docker/.env")" || return 1
+    [[ -f "$install_dir/docker/kvs-archive/KVS_7.0.2_[example.com].zip" ]] || fail "the archive is lost ($moment)" || return 1
+    [[ "$(kvsctl_data_identity "$install_dir")" == "$before" ]] || fail "the files of kvsctl are lost ($moment)" || return 1
+    if [[ $moment == occupied ]]; then
+      grep -qx mine "$install_dir".incomplete.??????/docker/notes || fail "what stood in place of the copy is lost" || return 1
+      rm -rf "$install_dir".incomplete.??????
+    fi
+    [[ -z "$(find "$temp_dir/$moment" -mindepth 1 -maxdepth 1 -name 'install.*' ! -name 'install.kvs-install.lock')" ]] ||
+      fail "something was left beside the installation ($moment): $(ls -A "$temp_dir/$moment")" || return 1
+  done
+}
+
 # The installer writes through a tee (initialize_runtime_output). Ctrl-C, a
 # closed terminal or a kill reaches the whole foreground job, the tee with
 # it. The tee ignores Ctrl-C (tee -i), so the files of kvsctl come back and
@@ -743,7 +809,7 @@ test_interrupted_swap_moves_the_kvsctl_data_back() {
 # closed terminal or a kill ends the tee, and the report of the removal the
 # signal stopped then meets a closed pipe: the files still come back. Job
 # control gives the run a process group of its own, as a terminal does, and
-# the removal of the old copy stays blocked until the signal arrives.
+# the rename of the old copy stays blocked until the signal arrives.
 test_a_signal_to_the_whole_run_moves_the_kvsctl_data_back() {
   local temp_dir
   local status
@@ -757,14 +823,14 @@ test_a_signal_to_the_whole_run_moves_the_kvsctl_data_back() {
   trap 'rm -rf "$temp_dir"' RETURN
 
   git() { git_that_clones_only "$@"; }
-  rm() {
-    if [[ ${*: -1} == "$KVS_INSTALL_DIR" ]]; then
+  mv() {
+    if [[ ${*: -2:1} == "$KVS_INSTALL_DIR" ]]; then
       : >"$KVS_INSTALL_DIR/../removing"
-      # Hold an external child in the foreground, as during an actual removal.
+      # Hold an external child in the foreground, as during an actual rename.
       command sleep 60
       return 1
     fi
-    command rm "$@"
+    command mv "$@"
   }
 
   for signal in INT HUP TERM; do
@@ -772,7 +838,7 @@ test_a_signal_to_the_whole_run_moves_the_kvsctl_data_back() {
     export KVS_INSTALL_DIR="$install_dir"
     export KVS_BACKUP_DIR="$temp_dir/$signal/backup"
     seed_installation "$install_dir"
-    command rm -rf "$install_dir/.git"
+    rm -rf "$install_dir/.git"
     seed_kvsctl_data "$install_dir"
     before=$(kvsctl_data_identity "$install_dir")
 
@@ -790,13 +856,13 @@ test_a_signal_to_the_whole_run_moves_the_kvsctl_data_back() {
     if [[ ! -e "$temp_dir/$signal/removing" ]]; then
       kill -TERM -- "-$run" 2>/dev/null || true
       wait "$run" 2>/dev/null || true
-      fail "$signal: the installer never reached removal"
+      fail "$signal: the installer never reached the rename"
       return 1
     fi
     kill -s "$signal" -- "-$run"
     status=0
     wait "$run" 2>/dev/null || status=$?
-    command rm -f "$temp_dir/$signal/removing"
+    rm -f "$temp_dir/$signal/removing"
 
     [[ $status -eq $((128 + $(kill -l "$signal"))) ]] ||
       fail "$signal did not stop the installer with its status (status $status): $(cat "$temp_dir/$signal/log")" || return 1
@@ -1449,6 +1515,7 @@ run_test "files of kvsctl that cannot move stop the new clone" test_kvsctl_data_
 run_test "files of kvsctl that cannot move back are named" test_kvsctl_data_that_cannot_move_back_is_named || failures=$((failures + 1))
 run_test "a failed swap puts the files of kvsctl back" test_failed_swap_puts_the_kvsctl_data_back || failures=$((failures + 1))
 run_test "an interrupted swap moves the files of kvsctl back" test_interrupted_swap_moves_the_kvsctl_data_back || failures=$((failures + 1))
+run_test "a killed swap is finished by the next run" test_killed_swap_is_finished_by_the_next_run || failures=$((failures + 1))
 run_test "a signal to the whole run moves the files of kvsctl back" test_a_signal_to_the_whole_run_moves_the_kvsctl_data_back || failures=$((failures + 1))
 run_test "the tee of the log ignores Ctrl-C" test_the_log_tee_ignores_ctrl_c || failures=$((failures + 1))
 run_test "the log is readable by root only" test_the_log_is_readable_by_root_only || failures=$((failures + 1))

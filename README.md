@@ -558,6 +558,9 @@ killed outright (`kill -9`, a power cut) leaves them in
 `<install dir>.kvsctl.XXXXXX`, and the next run of `kvs-install.sh` moves
 them back before anything else; one the installation holds again by then,
 a newer `backups/` for instance, stays there, named.
+The installed copy itself waits in `<install dir>.kvs-install.previous`
+while the new one takes its place: the next run puts it back with its
+`.env` and its KVS archive, or removes it when the new copy is in place.
 Until `kvsctl/` is back, `docker/setup.sh` and `docker/reconfigure.sh`
 refuse to start on an installation that has no `kvsctl/` of its own, or
 an empty one, since the lock they would make there would keep it out;

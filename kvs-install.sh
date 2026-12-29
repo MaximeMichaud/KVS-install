@@ -3486,11 +3486,60 @@ kvsctl_data_left_aside() {
   done
 }
 
-# recover_user_data <install dir> <backup dir>: a swap cut short once it
-# began to remove the old copy leaves the installation without all or part
-# of its .env and archive. Their backup is under /tmp unless KVS_BACKUP_DIR
-# names another place, which a reboot can empty and the next run does not
-# know: that run would write a new .env. What the copy that stands there
+# The new clone replaces the installed copy by two renames, so neither ever
+# stands there in part: the installed copy goes to
+# <install dir>.kvs-install.previous and is removed once the new one is in
+# its place.
+#
+# recover_previous_copy <install dir>: finishes a swap cut short between
+# them, a kill -9 or a power cut included. Without a new copy, the installed
+# one goes back, with its .env and its archive: the next run would otherwise
+# write a new .env, whose passwords the database does not know. Docker, which
+# starts the containers again after a power cut, makes empty directories for
+# the bind mounts it misses; they are no copy, and anything else found in
+# their place is kept beside it, named.
+recover_previous_copy() {
+  local install_dir="$1"
+  local previous="$1.kvs-install.previous"
+  local aside
+
+  [[ -d "$previous" && ! -L "$previous" ]] || return 0
+  if [[ -d "$install_dir" && ! -e "$install_dir/docker/setup.sh" ]]; then
+    find "$install_dir" -depth -type d -empty -delete
+    if [[ -e "$install_dir" ]]; then
+      if ! aside=$(mktemp -d "$install_dir.incomplete.XXXXXX") || ! mv -T -- "$install_dir" "$aside"; then
+        echo "${red}$previous is the installation an update that did not finish had set aside, and $install_dir is in its place. Move $install_dir away, then: mv -T -- $previous $install_dir${normal}" >&2
+        return 1
+      fi
+      echo "${yellow}$install_dir was no complete copy: what it held is in $aside${normal}" >&2
+    fi
+  fi
+  if [[ ! -e "$install_dir" ]]; then
+    if ! mv -T -- "$previous" "$install_dir"; then
+      echo "${red}The installation an update that did not finish had set aside could not go back: mv -T -- $previous $install_dir${normal}" >&2
+      return 1
+    fi
+    echo "${cyan}Put the installed copy back into $install_dir: an update that did not finish had set it aside${normal}"
+    return 0
+  fi
+  remove_previous_copy "$install_dir"
+}
+
+# remove_previous_copy <install dir>: once the new copy is in place. A disk
+# mounted in the old one is left alone.
+remove_previous_copy() {
+  local previous="$1.kvs-install.previous"
+
+  [[ -d "$previous" ]] || return 0
+  rm -rf --one-file-system -- "$previous" ||
+    echo "${yellow}The new copy is in place, but the previous one could not be removed: $previous${normal}" >&2
+}
+
+# recover_user_data <install dir> <backup dir>: puts back the .env and the
+# archive an interrupted swap would leave the installation without. Their
+# backup is under /tmp unless KVS_BACKUP_DIR names another place, which a
+# reboot can empty and the next run does not know: that run would write a
+# new .env. What the copy that stands there
 # lacks goes back into it, where the next run backs it up again; the backup
 # stays, named.
 recover_user_data() {
@@ -3518,29 +3567,39 @@ recover_user_data() {
 }
 
 # swap_interrupted <install dir> <backup dir> <status>, the trap of the
-# swap: what was set aside, and the .env and the archive the installation
-# lost, go back before the installer stops, and a second signal does not
-# cut that short.
+# swap: the installed copy when no new one replaced it, what was set aside,
+# and the .env and the archive the installation lost, go back before the
+# installer stops, and a second signal does not cut that short.
 swap_interrupted() {
   trap '' INT HUP TERM
+  recover_previous_copy "$1"
   recover_kvsctl_data "$1"
   recover_user_data "$1" "$2"
   exit "$3"
 }
 
 # swap_kvs_install <install dir> <staging>: replaces the installation with
-# the new clone, the files of kvsctl moved across.
+# the new clone, the files of kvsctl moved across. A rename that fails
+# leaves the installed copy whole.
 swap_kvs_install() {
   local install_dir="$1"
   local staging="$2"
+  local previous="$1.kvs-install.previous"
   local holding
 
   if ! holding=$(set_aside_kvsctl_data "$install_dir"); then
     rm -rf "$staging"
     return 1
   fi
-  if ! rm -rf "$install_dir" || ! mv "$staging" "$install_dir"; then
+  if [[ -e "$install_dir" ]] && ! mv -T -- "$install_dir" "$previous"; then
     [[ -z "$holding" ]] || bring_back_kvsctl_data "$holding" "$install_dir" || :
+    rm -rf "$staging"
+    return 1
+  fi
+  if ! mv -T -- "$staging" "$install_dir"; then
+    recover_previous_copy "$install_dir"
+    [[ -z "$holding" ]] || bring_back_kvsctl_data "$holding" "$install_dir" || :
+    rm -rf "$staging"
     return 1
   fi
   # The new copy is in place: what kvsctl wrote and cannot go back into it
@@ -3550,6 +3609,7 @@ swap_kvs_install() {
   if [[ -n "$holding" ]] && bring_back_kvsctl_data "$holding" "$install_dir"; then
     echo "${cyan}Kept the files of kvsctl in the new copy${normal}"
   fi
+  remove_previous_copy "$install_dir"
   return 0
 }
 
@@ -3912,6 +3972,7 @@ docker_install_locked() {
   # What an earlier update set aside and did not move back comes back
   # first, where kvsctl looks for it, whatever this run does next. The
   # journal of a kvsctl run may be among it.
+  recover_previous_copy "$INSTALL_DIR" || return $?
   recover_kvsctl_data "$INSTALL_DIR"
   refuse_during_kvsctl_run "$INSTALL_DIR" hold || return $?
   refuse_kvsctl_managed_install "$INSTALL_DIR" || return $?
