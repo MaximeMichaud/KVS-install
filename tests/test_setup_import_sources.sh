@@ -1638,6 +1638,24 @@ test_password_protected_archives_are_refused_with_a_reason() {
     pass "password protected archives are refused with a reason, without waiting on a prompt"
 }
 
+test_a_damaged_archive_is_not_called_password_protected() {
+    local layout out archive="$TMP_ROOT/password-site.7z"
+
+    [ -n "$SEVEN_ZIP" ] || fail "a 7-Zip command is needed to build the fixtures"
+    layout=$(make_layout damaged www/ database.sql)
+    head -c 60000 /dev/urandom > "$layout/www/reset_password.php"
+    (cd "$layout" && "$SEVEN_ZIP" a -bd -bso0 "$archive" . >/dev/null)
+    printf 'XXXXXXXXXXXXXXXX' | dd of="$archive" bs=1 seek=20000 conv=notrunc 2>/dev/null
+    out=$(import_archive_extract "$archive" "$SEVEN_ZIP" "$TMP_ROOT/stage-damaged" 2>&1 >/dev/null) && fail "a damaged 7z must not extract"
+    grep -F 'password protected' <<< "$out" >/dev/null && fail "a damaged archive holds no password (got: $out)"
+    grep -F 'reset_password.php' <<< "$out" >/dev/null || fail "the words of the tool must explain the failure (got: $out)"
+
+    truncate -s 30000 "$archive"
+    out=$(import_archive_list "$archive" "$SEVEN_ZIP" 2>&1 >/dev/null) && fail "a truncated 7z cannot be listed"
+    grep -F 'password protected' <<< "$out" >/dev/null && fail "the name of the archive is not a password error (got: $out)"
+    pass "a damaged archive is not called password protected because of a file name"
+}
+
 test_links_leaving_the_site_are_listed_and_the_copy_follows_them() {
     local site="$TMP_ROOT/linked-site" store="$TMP_ROOT/linked-store" destination="$TMP_ROOT/linked-dest"
 
@@ -3362,6 +3380,7 @@ test_remote_detect_dump_and_files_go_through_one_ssh
 test_excluded_names_are_literal_and_special_files_never_arrive
 test_a_user_with_sudo_runs_the_remote_side_through_it
 test_password_protected_archives_are_refused_with_a_reason
+test_a_damaged_archive_is_not_called_password_protected
 test_links_leaving_the_site_are_listed_and_the_copy_follows_them
 test_links_leading_out_are_confirmed_before_the_copy
 test_the_links_found_after_the_copy_are_compared_with_the_list_shown

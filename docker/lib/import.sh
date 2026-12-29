@@ -1349,6 +1349,13 @@ import_archive_display_name() {
     printf '%s' "$output"
 }
 
+# import_archive_locked <tool output file>: the tool stopped on a password.
+# Its own words only: the output also names members and the archive, and a
+# damaged one can hold a reset_password.php.
+import_archive_locked() {
+    grep -qiE '(unable to get|incorrect|wrong) password|encrypted (archive|file)' "$1"
+}
+
 # import_archive_report_failure <archive> <tool output file>
 # Why an archive tool failed: a password, which the setup never asks for
 # (the archive tools would wait on a prompt nobody sees, so their stdin is
@@ -1357,7 +1364,7 @@ import_archive_report_failure() {
     local file="$1"
     local output="$2" line
 
-    if grep -qiE 'password|encrypted' "$output"; then
+    if import_archive_locked "$output"; then
         echo "ERROR: $file is password protected; the setup never asks for a password, extract it yourself and use IMPORT_SITE_DIR with IMPORT_DB_DUMP" >&2
     else
         while IFS= read -r line || [ -n "$line" ]; do
@@ -1732,7 +1739,7 @@ import_archive_peek() {
                 rm -f "$target"
                 continue
             fi
-            if grep -qiE 'password|encrypted' "$errors"; then
+            if import_archive_locked "$errors"; then
                 import_archive_report_failure "$file" "$errors"
             fi
             rm -f "$errors"
