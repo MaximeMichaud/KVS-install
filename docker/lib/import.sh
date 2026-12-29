@@ -3043,8 +3043,8 @@ import_rsync_workers() (
     local error_dir="${IMPORT_TRANSFER_LOG_DIR:-$plan}" control="${IMPORT_RSYNC_CONTROL_DIR:-}"
     local -a pids=() chunks=() seen_bytes=() seen_files=() offsets=() connected=() rsync_args=()
     local -a attempts=() retry_at=()
-    [[ "$retries" =~ ^[0-9]{1,3}$ ]] || retries=8
-    [[ "$pause" =~ ^[0-9]{1,3}$ ]] || pause=15
+    if [[ "$retries" =~ ^[0-9]{1,3}$ ]]; then retries=$((10#$retries)); else retries=8; fi
+    if [[ "$pause" =~ ^[0-9]{1,3}$ ]]; then pause=$((10#$pause)); else pause=15; fi
     # Keep the PID returned by $! as the session/process-group leader even
     # when a caller enabled shell job control (otherwise setsid may fork).
     set +m
@@ -3865,8 +3865,8 @@ import_ordered_copy() (
     local retries="${IMPORT_TRANSFER_RETRIES:-8}" pause="${IMPORT_TRANSFER_RETRY_PAUSE:-15}"
     local -a hex=() statuses=()
 
-    [[ "$retries" =~ ^[0-9]{1,3}$ ]] || retries=8
-    [[ "$pause" =~ ^[0-9]{1,3}$ ]] || pause=15
+    if [[ "$retries" =~ ^[0-9]{1,3}$ ]]; then retries=$((10#$retries)); else retries=8; fi
+    if [[ "$pause" =~ ^[0-9]{1,3}$ ]]; then pause=$((10#$pause)); else pause=15; fi
     work=$(mktemp -d "${TMPDIR:-/var/tmp}/kvs-import-order.XXXXXX" 2>/dev/null || mktemp -d) || return 1
     trap 'import_ordered_copy_drop_unread "$work/walk.err" "$destination"; rm -rf -- "$work"' EXIT
     [ -n "$state" ] || state="$work/state"
@@ -4038,8 +4038,8 @@ import_remote_files() (
         return 1
     fi
     [[ "$relay" =~ ^[1-9][0-9]{0,6}$ ]] || relay=5000
-    [[ "$retries" =~ ^[0-9]{1,3}$ ]] || retries=8
-    [[ "$pause" =~ ^[0-9]{1,3}$ ]] || pause=15
+    if [[ "$retries" =~ ^[0-9]{1,3}$ ]]; then retries=$((10#$retries)); else retries=8; fi
+    if [[ "$pause" =~ ^[0-9]{1,3}$ ]]; then pause=$((10#$pause)); else pause=15; fi
     import_remote_path_check "$dir" || return 1
     if [ "$use_rsync" != yes ] && [ "${#patterns[@]}" -gt 0 ]; then
         import_remote_tar_exclusions_ok || return 1

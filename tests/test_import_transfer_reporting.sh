@@ -252,6 +252,12 @@ chmod +x "$TEST_DIR/drop-bin/rsync"
     status=0
     FIXTURE_DROPS=1 FIXTURE_DROP_STATUS=23 import_remote_files /srv/example "$TEST_DIR/drop-destination" yes > "$TEST_DIR/drop-output" 2>&1 || status=$?
     [ "$status" -eq 23 ] && [ "$(wc -l < "$FIXTURE_RUNS")" -eq 1 ] || fail "status 23 must stop at once, got $status"
+    # The setup takes a number from 0 to 100, a leading zero included.
+    : > "$FIXTURE_RUNS"
+    status=0
+    FIXTURE_DROPS=1 FIXTURE_DROP_STATUS=12 IMPORT_TRANSFER_RETRIES=08 import_remote_files /srv/example "$TEST_DIR/drop-destination" yes > "$TEST_DIR/drop-output" 2>&1 || status=$?
+    [ "$status" -eq 0 ] && grep -q 'attempt 2 of 9 in 0 s' "$TEST_DIR/drop-output" ||
+        fail "IMPORT_TRANSFER_RETRIES=08 must give eight new attempts, status $status: $(cat "$TEST_DIR/drop-output")"
 ) || exit 1
 echo 'PASS: a final rsync that lost its connection starts again from what is left'
 
