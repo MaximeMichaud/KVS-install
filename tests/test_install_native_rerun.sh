@@ -467,6 +467,49 @@ mariadb_series_is_kept() {
   [[ "$asked" == 2 ]] || fail "the menu suggests $asked on a server with MariaDB 11.8"
 }
 
+# The crontabs of the test: one file per user.
+crontabs() {
+  crontab() {
+    local user=root
+    if [[ "$1" == -u ]]; then user=$2; shift 2; fi
+    if [[ "$1" == -l ]]; then cat "$case_dir/$user"; else cat >"$case_dir/$user"; fi
+  }
+  DOMAIN=example.com PHP=8.3
+}
+
+# Everything between two markers was the installer's. A job the owner put
+# there, or an end marker lost while editing, and root's crontab lost its
+# own jobs: backups, renewals.
+owner_cron_jobs_survive() {
+  local job
+  crontabs
+  cat >"$case_dir/root" <<'CRON'
+MAILTO=admin@example.com
+# BEGIN KVS CRON: example.com
+* * * * * cd /var/www/example.com/admin/include && /usr/bin/php8.3 cron.php > /dev/null 2>&1
+5 1 * * * /usr/local/bin/inside-kvs-block
+# END KVS CRON: example.com
+# BEGIN KVS YT-DLP UPDATE
+0 0 * * * '/usr/local/bin/kvs-update-yt-dlp' > /dev/null 2>&1
+# my own jobs
+0 3 * * * /usr/local/bin/nightly-backup
+12 4 * * * "/root/.acme.sh"/acme.sh --cron --home "/root/.acme.sh" > /dev/null
+CRON
+  : >"$case_dir/www-data"
+  insert_cronjob >"$case_dir/log" 2>&1 || fail "the cron step failed: $(cat "$case_dir/log")"
+  for job in MAILTO=admin@example.com inside-kvs-block '# my own jobs' nightly-backup 'acme.sh --cron'; do
+    grep -Fq -- "$job" "$case_dir/root" || fail "root's crontab lost $job"
+  done
+  [[ "$(grep -c kvs-update-yt-dlp "$case_dir/root")" -eq 1 && "$(grep -c 'KVS YT-DLP' "$case_dir/root")" -eq 2 ]] ||
+    fail "wrong yt-dlp block: $(cat "$case_dir/root")"
+  ! grep -q 'cron.php\|KVS CRON' "$case_dir/root" || fail "the KVS job still runs as root"
+
+  # The next run changes nothing.
+  cp "$case_dir/root" "$case_dir/before"
+  insert_cronjob >/dev/null 2>&1 || fail "the cron step failed again"
+  cmp -s "$case_dir/root" "$case_dir/before" || fail "each run changes root's crontab: $(diff "$case_dir/before" "$case_dir/root")"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -480,6 +523,7 @@ run_case "a failed copy keeps the ionCube loader" ioncube_loader_survives_a_fail
 run_case "MariaDB comes from the repository of the server's architecture" mariadb_source_matches_the_architecture
 run_case "PHP workers sized by hand are kept" php_workers_sized_by_hand_are_kept
 run_case "a run without database_ver keeps the MariaDB series" mariadb_series_is_kept
+run_case "the owner's cron jobs survive a damaged KVS block" owner_cron_jobs_survive
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

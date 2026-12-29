@@ -2776,6 +2776,8 @@ read_crontab() {
 }
 
 # Render the updater separately so a migration does not start PHP jobs early.
+# Only the updater's own lines go: a job the owner wrote between the markers,
+# or anywhere after one whose end marker is gone, stays.
 with_yt_dlp_cronjob() {
   local current="$1" bin_dir helper
   bin_dir=$(yt_dlp_bin_dir) || return 1
@@ -2785,9 +2787,10 @@ with_yt_dlp_cronjob() {
   helper=${helper//\'/\'\\\'\'}
   helper=${helper//%/\'\\%\'}
   awk '
-    $0 == "# BEGIN KVS YT-DLP UPDATE" { skip = 1; next }
-    $0 == "# END KVS YT-DLP UPDATE" { skip = 0; next }
-    skip || $0 == "#yt-dlp Automatic Update" { next }
+    $0 == "# BEGIN KVS YT-DLP UPDATE" { block = 1; next }
+    $0 == "# END KVS YT-DLP UPDATE" { block = 0; next }
+    block && /^[^#].*kvs-update-yt-dlp/ { block = 0; next }
+    $0 == "#yt-dlp Automatic Update" { next }
     /^0 0 [*] [*] [*] / && index($0, "yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp") { next }
     { print }
   ' <<< "$current" || return 1
@@ -2810,7 +2813,9 @@ insert_cronjob() {
 
   # Keep the privileged binary updater in root's crontab, but remove every
   # historical KVS PHP job, regardless of domain. Those jobs are migrated to
-  # www-data below before root's crontab is changed.
+  # www-data below before root's crontab is changed. The markers around them
+  # go too, not what the owner wrote there: one missing end marker would
+  # take every job after it.
   new_root_crontab=$(printf '%s\n' "$original_root_crontab" | awk '
     function kvs_domain(line, offset, remainder, suffix, tail, domain) {
       if (line ~ /^[[:space:]]*#/) return ""
@@ -2826,12 +2831,7 @@ insert_cronjob() {
       return tolower(domain)
     }
 
-    $0 == "# BEGIN KVS CRON" { skip = 1; next }
-    $0 == "# END KVS CRON" { skip = 0; next }
-    $0 ~ /^# BEGIN KVS CRON: / { skip = 1; next }
-    $0 ~ /^# END KVS CRON: / { skip = 0; next }
-    skip { next }
-    $0 == "#KVS" { next }
+    $0 == "#KVS" || $0 ~ /^# (BEGIN|END) KVS CRON(: |$)/ { next }
     kvs_domain($0) != "" { next }
     { print }
   ')
