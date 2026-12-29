@@ -502,20 +502,82 @@ kvs_hostname() {
 # Reading the KVS configuration files
 #################################################################
 
-# The first $config['<key>'] = "<value>"; of a KVS config file, read the way
-# KVS writes it. Same expression as docker/lib/import.sh, kept inline because
-# this script runs alone on the old server with nothing else of kvs-install.
+# The value of $config['<key>'] in a KVS config file, as PHP ends up with
+# it: comments do not count and the last assignment wins, leaving out those
+# that depend on a condition while another does not. Only a plain string is
+# a value here; one that PHP computes prints nothing. The file is read byte
+# by byte, since a comment may be in another encoding, and mawk 1.3.3 of old
+# Debian servers knows no [[:space:]].
 kvs_config_value() {
     local file="$1"
     local key="$2"
-    local pattern
-    local value
 
     [ -f "$file" ] || return 1
-    pattern="s/^[[:space:]]*\\\$config\\[[[:space:]]*['\"]${key}['\"][[:space:]]*\\][[:space:]]*=[[:space:]]*['\"]([^'\"]*)['\"].*/\\1/p"
-    # Byte by byte: a comment after the value may be in another encoding.
-    value=$(LC_ALL=C sed -n -E "$pattern" "$file" 2> /dev/null)
-    printf '%s' "${value%%$'\n'*}"
+    LC_ALL=C awk -v key="$key" '
+        # The string literal that starts rest, decoded in value: 1 when it is
+        # the whole of the expression.
+        function literal(rest,    quote, i, c, d) {
+            value = ""
+            quote = substr(rest, 1, 1)
+            if (quote != "\047" && quote != "\"") return 0
+            for (i = 2; i <= length(rest); i++) {
+                c = substr(rest, i, 1)
+                d = substr(rest, i + 1, 1)
+                if (c == quote) return substr(rest, i + 1) ~ /^[ \t\r\n]*(;|[?]>|$)/
+                if (c == "\n") return 0
+                if (c == "\\" && (d == "\\" || d == quote || (d == "$" && quote == "\""))) {
+                    c = d
+                    i++
+                } else if (quote == "\"" && ((c == "\\" && d ~ /[nrtvefux0-7]/) || (c == "$" && (d ~ /[A-Za-z_{]/ || d > "\177")))) {
+                    return 0
+                }
+                value = value c
+            }
+            return 0
+        }
+        { source = source $0 "\n" }
+        END {
+            size = length(source)
+            depth = 0 # an unset one is no 0 once stored, for the awk of BusyBox
+            for (i = 1; i <= size; i++) {
+                c = substr(source, i, 1)
+                if (quote != "") {
+                    if (c == "\\") c = c substr(source, ++i, 1)
+                    else if (c == quote) quote = ""
+                } else if (c == "\047" || c == "\"") {
+                    quote = c
+                } else if (c == "#" || (c == "/" && substr(source, i + 1, 1) == "/")) {
+                    while (i < size && substr(source, i + 1, 1) !~ /[\r\n]/) i++
+                    continue
+                } else if (c == "/" && substr(source, i + 1, 1) == "*") {
+                    length_left = index(substr(source, i + 2), "*/")
+                    i = length_left ? i + length_left + 2 : size
+                    continue
+                } else if (c == "{") {
+                    depth++
+                } else if (c == "}") {
+                    depth--
+                }
+                code = code c
+                if (c == "$" && quote == "") level[length(code)] = depth
+            }
+            name = "[$]config[ \t\r\n]*\\[[ \t\r\n]*[\047\"]" key "[\047\"][ \t\r\n]*\\][ \t\r\n]*=[ \t\r\n]*"
+            at = 0
+            while (match(substr(code, at + 1), name)) {
+                start = at + RSTART
+                at = start + RLENGTH - 1
+                if (!(start in level) || substr(code, at + 1, 1) ~ /=/) continue
+                before = substr(code, 1, start - 1)
+                sub(/[ \t\r\n]+$/, "", before)
+                sure = level[start] == 0 && before !~ /([)]|else)$/
+                if (found && !sure) continue
+                found = 1
+                result = literal(substr(code, at + 1)) ? value : ""
+            }
+            sub(/[\r\n].*/, "", result)
+            printf "%s", result
+        }
+    ' "$file" 2> /dev/null
 }
 
 # Emit the PHP source in $1 with its // , # and /* */ comments removed and its

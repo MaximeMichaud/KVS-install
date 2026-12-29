@@ -82,4 +82,43 @@ test_comments_in_another_encoding_leave_the_values_alone() {
     pass 'comments in another encoding leave the values of setup.php alone'
 }
 
+# An owner who changed setup.php by hand: the former values stay above in a
+# block comment, or are set again below, and a test host has its own. The
+# setup rewrites the paths of the storage servers from project_path, so a
+# stale one left every video of the new site behind the old path.
+test_setup_php_gives_the_values_php_ends_up_with() {
+    local site="$TEST_DIR/values" key wanted
+
+    make_site "$site"
+    cat > "$site/admin/include/setup.php" <<'PHP'
+<?php
+/* former server
+$config['project_path']="/old/commented";
+$config['project_url']="https://old.example.net";
+*/
+$config['project_path']="/old/replaced";
+$config['project_path']='/srv/it\'s here'; // moved, was "/old"
+$config["project_url"] = "https://www.example.com";
+if ($_SERVER['HTTP_HOST']=='dev.example.net') {
+    $config['project_url']="https://dev.example.net";
+}
+$config['tables_prefix']="ktvs_"; $config['tables_prefix_multi']="ktvs_";
+PHP
+    run_export detect --no-size "$site" || fail "detect must succeed: $(cat "$ERR")"
+    is project_path "/srv/it's here" "a value set twice"
+    is project_url https://www.example.com "a value commented out above, another for a test host below"
+    is tables_prefix_multi ktvs_ "a second value on the line"
+
+    # Computed by PHP: said to be unknown, never cut at its first string.
+    for key in project_path project_url; do
+        wanted=$(value "$key")
+        [ -n "$wanted" ] || fail "$key must have a value first"
+        printf '%s\n' "\$config['$key']=\"/srv/\".basename(__DIR__);" >> "$site/admin/include/setup.php"
+        run_export detect --no-size "$site" || fail "detect must succeed: $(cat "$ERR")"
+        is "$key" '' "a computed value"
+    done
+    pass 'setup.php gives the values PHP ends up with'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
+test_setup_php_gives_the_values_php_ends_up_with
