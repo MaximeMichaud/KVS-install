@@ -2441,6 +2441,10 @@ kvs_build_dump_args() {
         --skip-no-data
         --skip-no-create-info
     )
+    # An inherited single-transaction turns --lock-tables off without a word.
+    if [ "$DB_NON_TRANSACTIONAL" -gt 0 ]; then
+        DUMP_ARGS+=(--skip-single-transaction)
+    fi
     # MySQL 8 writes column statistics a MariaDB server cannot read back, and
     # the option does not exist in the MariaDB tools, so it is passed only to
     # a tool that advertises it. The same tool records the GTID state of a

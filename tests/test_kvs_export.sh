@@ -3159,6 +3159,24 @@ test_inherited_dump_options_do_not_change_what_is_restored() {
     pass "inherited dump options do not change what is restored"
 }
 
+test_an_inherited_transaction_does_not_turn_the_table_lock_off() {
+    local site="$TMP_ROOT/inherited-lock-site"
+    local out="$TMP_ROOT/inherited-lock.out"
+    local err="$TMP_ROOT/inherited-lock.err"
+
+    make_site "$site"
+    run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed: $(cat "$err")"
+    dump_argv | grep -F -- '[--skip-single-transaction]' > /dev/null && fail "InnoDB tables keep their transaction"
+    # The dump tools drop --lock-tables when single-transaction is on, and
+    # a [mysqldump] section often turns it on.
+    export STUB_NON_TRANSACTIONAL=1
+    run_export "$STUB_BIN:$MIN_BIN" "$out" "$err" dump "$site" || fail "the dump must succeed: $(cat "$err")"
+    dump_argv | grep -F -- '[--lock-tables]' | grep -F -- '[--skip-single-transaction]' > /dev/null ||
+        fail "an inherited single-transaction must not turn the table lock off: $(dump_argv)"
+    unset STUB_NON_TRANSACTIONAL
+    pass "an inherited single-transaction does not turn the table lock off"
+}
+
 dump_argv() {
     grep -- '^mariadb-dump argv:' "$STUB_LOG" | grep -Fv -- '[--help]' || true
 }
@@ -4848,6 +4866,7 @@ test_column_statistics_is_passed_only_to_a_tool_that_knows_it
 test_gtid_state_is_left_out_by_a_tool_that_records_it
 test_non_transactional_tables_switch_the_dump_to_table_locks
 test_inherited_dump_options_do_not_change_what_is_restored
+test_an_inherited_transaction_does_not_turn_the_table_lock_off
 test_stored_routines_and_events_travel_with_the_dump
 test_routines_or_events_the_server_cannot_list_stay_behind_with_a_warning
 test_views_are_dumped_apart_when_the_tables_are_locked
