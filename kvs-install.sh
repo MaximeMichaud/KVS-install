@@ -1384,11 +1384,14 @@ function aptinstall_nginx() {
 }
 
 function aptinstall_mariadb() {
-  local keyring="${APT_KEYRINGS_DIR:-/usr/share/keyrings}/mariadb.gpg"
+  local keyring="${APT_KEYRINGS_DIR:-/usr/share/keyrings}/mariadb.gpg" arch
 
+  # With the architecture of another machine, apt finds nothing there and
+  # installs the MariaDB series of the distribution instead of $database_ver.
+  arch=$(dpkg --print-architecture 2>/dev/null)
   echo "MariaDB Installation"
     fetch_apt_keyring https://mariadb.org/mariadb_release_signing_key.asc "$keyring"
-    echo "deb [signed-by=$keyring arch=amd64] https://dlm.mariadb.com/repo/mariadb-server/$database_ver/repo/$ID $(lsb_release -sc) main" >"${APT_SOURCES_DIR:-/etc/apt/sources.list.d}/mariadb.list"
+    echo "deb [signed-by=$keyring arch=${arch:-amd64}] https://dlm.mariadb.com/repo/mariadb-server/$database_ver/repo/$ID $(lsb_release -sc) main" >"${APT_SOURCES_DIR:-/etc/apt/sources.list.d}/mariadb.list"
     apt_get update && apt_install mariadb-server || return $?
     systemctl enable mariadb && systemctl start mariadb
 }

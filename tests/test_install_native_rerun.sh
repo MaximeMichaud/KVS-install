@@ -384,6 +384,24 @@ ioncube_loader_survives_a_failed_copy() {
   [[ "$(stat -c '%s %a' "$php_path/ioncube_loader_lin_8.3.so")" == "300000 644" ]] || fail "the new loader is not in place"
 }
 
+# An arm64 server got a source marked amd64: apt found no MariaDB in it and
+# installed the distribution's own series, not the one that was chosen.
+mariadb_source_matches_the_architecture() {
+  local machine
+  APT_KEYRINGS_DIR="$case_dir" APT_SOURCES_DIR="$case_dir" ID=debian database_ver=11.8
+  curl() { echo key; }
+  gpg() { cat >"$4"; }
+  lsb_release() { echo trixie; }
+  apt-get() { :; }
+  systemctl() { :; }
+  for machine in arm64 amd64; do
+    dpkg() { echo "$machine"; }
+    aptinstall_mariadb >"$case_dir/log" 2>&1 || fail "the MariaDB step failed: $(cat "$case_dir/log")"
+    grep -q "arch=$machine\] https://dlm.mariadb.com/repo/mariadb-server/11.8/repo/debian trixie main" "$case_dir/mariadb.list" ||
+      fail "wrong source on $machine: $(cat "$case_dir/mariadb.list")"
+  done
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
@@ -394,6 +412,7 @@ run_case "the names of the certificate survive the run" certificate_names_surviv
 run_case "a failed key download keeps the apt keyrings" apt_keyrings_survive_a_failed_download
 run_case "the owner's memcached size is kept" memcached_size_is_kept
 run_case "a failed copy keeps the ionCube loader" ioncube_loader_survives_a_failed_copy
+run_case "MariaDB comes from the repository of the server's architecture" mariadb_source_matches_the_architecture
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

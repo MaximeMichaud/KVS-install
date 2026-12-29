@@ -602,7 +602,7 @@ At present, non-Debian-based distros are not a priority. We recommend using the 
 
 ### CPU architectures
 
-The Docker stack builds and runs on amd64 (x86-64) and arm64 (aarch64) servers. Every image it builds on or runs is published for both, and the ionCube loader and yt-dlp the PHP-FPM and cron images download are the builds of the architecture being built, each checked against a sha256 pinned for that architecture. The CI builds the PHP-FPM and cron images, for every PHP series, on both architectures, and the nginx, init and Manticore images on amd64 only. The images and binaries a [kvsctl](#upgrading-the-docker-stack-with-kvsctl-preview) release publishes are linux/amd64 only, so kvsctl manages amd64 servers only, and an arm64 server builds its images from the Dockerfiles with `setup.sh`. The standalone installation fetches the x86-64 ionCube loader.
+The Docker stack builds and runs on amd64 (x86-64) and arm64 (aarch64) servers. Every image it builds on or runs is published for both, and the ionCube loader and yt-dlp the PHP-FPM and cron images download are the builds of the architecture being built, each checked against a sha256 pinned for that architecture. The CI builds the PHP-FPM and cron images, for every PHP series, on both architectures, and the nginx, init and Manticore images on amd64 only. The images and binaries a [kvsctl](#upgrading-the-docker-stack-with-kvsctl-preview) release publishes are linux/amd64 only, so kvsctl manages amd64 servers only, and an arm64 server builds its images from the Dockerfiles with `setup.sh`. The standalone installation takes the MariaDB packages and the ionCube loader of the server's architecture, amd64 or arm64.
 
 
 ### Hardware Recommendations
