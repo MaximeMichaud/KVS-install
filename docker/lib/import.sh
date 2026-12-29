@@ -213,7 +213,7 @@ import_inspect_dump() {
         BEGIN { tables = 0; initial = ""; statements = 0; completed = "no"; databases = "" }
         /^-- Dump completed/ { completed = "yes"; next }
         NF { completed = "no" }
-        $0 ~ ("^CREATE TABLE `?" prefix) { tables++; next }
+        $0 ~ ("^CREATE TABLE (IF NOT EXISTS )?`?" prefix) { tables++; next }
         /^(CREATE DATABASE|USE )/ {
             statements++
             # The database names, in order of appearance: a dump made with

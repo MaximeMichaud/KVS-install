@@ -320,6 +320,27 @@ test_prepared_dump_loads_into_the_container_database() {
     pass "prepared dump loads into the container database"
 }
 
+# phpMyAdmin (an option, the default before 4.5) and HeidiSQL write CREATE
+# TABLE IF NOT EXISTS.
+test_a_dump_that_creates_tables_if_missing_is_accepted() {
+    local dump="$TMP_ROOT/if-not-exists.sql"
+    {
+        echo '-- phpMyAdmin SQL Dump'
+        echo 'SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";'
+        echo '-- Database: `oldsite`'
+        printf 'CREATE TABLE IF NOT EXISTS `ktvs_options` (\n  `variable` varchar(255) NOT NULL,\n  `value` text NOT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8;\n'
+        printf "INSERT INTO \`ktvs_options\` (\`variable\`, \`value\`) VALUES\n('CRON_TIME', '1'),\n('INITIAL_VERSION', '5.5.1');\n"
+        echo 'CREATE TABLE IF NOT EXISTS `other_table` (`id` int);'
+        echo 'ALTER TABLE `ktvs_options` ADD PRIMARY KEY (`variable`);'
+    } > "$dump"
+    [ "$(import_inspect_dump "$dump" ktvs_)" = $'1\t5.5.1\t0\tno\t' ] ||
+        fail "CREATE TABLE IF NOT EXISTS must count as a table: got '$(import_inspect_dump "$dump" ktvs_)'"
+    import_prepare_dump "$dump" ktvs_ 7.0.2 /home/old/www /var/www/kvs "$TMP_ROOT/if-not-exists.out" token >/dev/null ||
+        fail "a dump that creates its tables only when missing must be prepared"
+    grep -Fxq 'CREATE TABLE IF NOT EXISTS `ktvs_options` (' "$TMP_ROOT/if-not-exists.out" || fail "the table definition must stay"
+    pass "a dump that creates tables only when missing is accepted"
+}
+
 test_sql_escaping_survives_quotes_and_like_wildcards() {
     local sql
     sql=$(import_path_rewrite_sql ktvs_ "/srv/it's_100%/www" /var/www/kvs)
@@ -1394,6 +1415,7 @@ test_dump_inspection_counts_tables_and_finds_the_markers
 test_a_dump_of_several_databases_is_refused
 test_an_old_rsync_on_the_old_server_runs_one_stream
 test_prepared_dump_loads_into_the_container_database
+test_a_dump_that_creates_tables_if_missing_is_accepted
 test_sql_escaping_survives_quotes_and_like_wildcards
 test_a_trailing_slash_in_project_path_still_moves_the_server_paths
 test_site_placement_copies_once_and_refuses_a_used_directory
