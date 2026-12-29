@@ -4433,6 +4433,17 @@ function updatephpMyAdmin() {
 
     install_parent=$(dirname "$install_dir") || return $?
     mkdir -p "$install_parent" || return $?
+    # An update stopped between its two renames left no installation, and the
+    # settings in the one it had set aside, still beside the new files.
+    if [[ ! -e "$install_dir" && ! -L "$install_dir" ]]; then
+      for work_dir in "$install_dir".previous.??????; do
+        [[ -d "$work_dir/new" && -d "$work_dir/old" ]] || continue
+        mv -T -- "$work_dir/old" "$install_dir" || return $?
+        rm -rf -- "$work_dir"
+        echo "Put back the phpMyAdmin installation an update that did not finish had set aside"
+        break
+      done
+    fi
     if [[ -e "$install_dir" || -L "$install_dir" ]]; then
       if [[ ! -d "$install_dir" ]]; then
         echo "phpMyAdmin update failed: installation path is not a directory" >&2

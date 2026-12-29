@@ -1696,7 +1696,19 @@ test_phpmyadmin_update_keeps_settings() {
   status=0
   updatephpMyAdmin "$install_dir" "https://downloads.test/" >"$temp_dir/out" 2>&1 || status=$?
   [[ $status == 44 && -f "$install_dir/themes/custom/icon.png" ]] || { fail "failed swap lost the old tree"; return 1; }
+  # Killed between the two renames: the next update finds the settings.
+  printf '%s\n' "$settings" >"$config"
+  (
+    mv() {
+      command mv "$@" || return
+      [[ $1 != "$install_dir" ]] || kill -KILL "$BASHPID"
+    }
+    updatephpMyAdmin "$install_dir" "https://downloads.test/"
+  ) >"$temp_dir/out" 2>&1
+  [[ ! -e "$install_dir" ]] || { fail "the update was not killed between its renames"; return 1; }
   unset -f mv
+  updatephpMyAdmin "$install_dir" "https://downloads.test/" >"$temp_dir/out" 2>&1 || return 1
+  assert_equal "$settings" "$(<"$config")" "settings after an interrupted update" || return 1
   rm -rf "$install_dir"
   updatephpMyAdmin "$install_dir" "https://downloads.test/" >"$temp_dir/out" 2>&1 || return 1
   if grep -q 'Previous phpMyAdmin' "$temp_dir/out"; then fail "reported a backup on first install"; return 1; fi
