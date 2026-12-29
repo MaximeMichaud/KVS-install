@@ -3663,7 +3663,7 @@ import_confirm() {
     [ "${HEADLESS:-}" != "y" ] || return 0
     echo -n "Continue with this site? [Y/n]: "
     prompt_read answer
-    if [[ "$answer" =~ ^[Nn]$ ]]; then
+    if [[ "$answer" =~ ^[Nn][Oo]?$ ]]; then
         echo "Import cancelled."
         exit 0
     fi
@@ -4081,7 +4081,7 @@ import_files_only() {
     if [ "${HEADLESS:-}" != "y" ]; then
         echo -n "Continue? [Y/n]: "
         prompt_read answer
-        if [[ "$answer" =~ ^[Nn]$ ]]; then
+        if [[ "$answer" =~ ^[Nn][Oo]?$ ]]; then
             echo "Cancelled."
             exit 0
         fi

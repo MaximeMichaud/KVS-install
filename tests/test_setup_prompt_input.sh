@@ -31,8 +31,14 @@ for prompt in import_confirm import_files_only; do
         done
         printf '\n' | bash -e "$tmp/prompts" "$prompt" "$caller" | grep -q transfer
         HEADLESS=y bash -e "$tmp/prompts" "$prompt" "$caller" </dev/null | grep -q transfer
-        printf 'n\n' | bash -e "$tmp/prompts" "$prompt" "$caller" > "$tmp/log"
-        if grep -q transfer "$tmp/log"; then exit 1; fi
+        # A "no" written in full started the transfer like a yes.
+        for answer in n N no No NO; do
+            printf '%s\n' "$answer" | bash -e "$tmp/prompts" "$prompt" "$caller" > "$tmp/log"
+            if grep -q transfer "$tmp/log" || ! grep -Eq '(C|c)ancelled\.' "$tmp/log"; then
+                echo "FAIL: $prompt ($caller) went on after the answer $answer" >&2
+                exit 1
+            fi
+        done
     done
 done
 
