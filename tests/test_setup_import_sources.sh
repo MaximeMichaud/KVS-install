@@ -243,6 +243,7 @@ test_archive_diagnostics_replace_control_bytes() {
     [ "$(import_field "$result" 5)" = 'Étage\label????.txt' ] || fail "ignored name contains control bytes"
     # shellcheck disable=SC2329  # The extracted function calls these stubs.
     (
+        setup_function import_remove_stale_stages
         setup_function import_inspect_archive
         # shellcheck disable=SC2034,SC2329  # The archive inspection reads these fixtures.
         IMPORT_ARCHIVE="$listing" DOMAIN=archive.test RED='' NC=''
@@ -738,6 +739,58 @@ EOF
         done
     done
     pass 'a hangup, like Ctrl-C, leaves no extracted copy behind'
+}
+
+# What a killed run could not remove takes the room its own repeat needs:
+# the check of the free space comes after it is gone.
+# shellcheck disable=SC2034,SC2329  # Read and called by the extracted setup functions.
+test_a_repeated_archive_import_reclaims_the_extraction_of_a_killed_run() {
+    local work="$TMP_ROOT/killed" layout name kind stage
+
+    layout=$(make_layout killed www/ database.sql)
+    mkdir -p "$work"
+    archive_of "$layout" "$work/site.tar"
+    for name in import_remove_stale_stages import_inspect_archive import_inspect_cli_package; do
+        awk -v signature="$name() {" '$0 == signature { capture = 1 } capture { print } capture && /^}$/ { exit }' \
+            "$REPO_ROOT/docker/setup.sh"
+    done | sed "s#/var/www/\$DOMAIN\"#$work/www/\$DOMAIN\"#g" > "$work/functions.sh"
+    for kind in beside inside package; do
+        rm -rf "$work/www"
+        mkdir -p "$work/www/example.com/.kvs-import-stage" "$work/www/.kvs-import-example.org"
+        chmod 700 "$work/www/example.com/.kvs-import-stage" "$work/www/.kvs-import-example.org"
+        case "$kind" in
+            beside) stage="$work/www/.kvs-import-example.com" ;;
+            inside) stage="$work/www/example.com/.kvs-import-stage.Ab3dE6gH" ;;
+            package) stage="$work/www/.kvs-import-example.com.cli.Ab3dE6" ;;
+        esac
+        mkdir -m 700 "$stage"
+        echo dump > "$stage/dump.sql"
+        import_mark_destination "$work/www/example.com" "archive:$work/site.tar"
+        (
+            # shellcheck source=/dev/null
+            source "$work/functions.sh"
+            RED='' NC='' DOMAIN=example.com IMPORT_ARCHIVE="$work/site.tar"
+            # The filesystem has room for one extraction, not for two.
+            df() {
+                printf 'Filesystem 1048576-blocks Used Available\n'
+                if [ -e "$stage" ]; then echo 'disk 200 150 0'; else echo 'disk 200 0 200'; fi
+            }
+            import_cli_archive_is_package() { return 1; }
+            if [ "$kind" = package ]; then
+                import_cli_archive_is_package() { return 0; }
+                import_ensure_tool() { :; }
+                import_cli_application_archive() { echo app.zip; }
+                import_dump_identity() { echo identity; }
+                import_cli_inspect() { printf '7.0.0\t/srv/old\tktvs_\tyes\t10\tno\n'; }
+            fi
+            import_inspect_archive
+        ) > "$work/output" 2>&1 || fail "$kind: the same import is refused after a killed run: $(cat "$work/output")"
+        [ ! -e "$stage" ] || fail "$kind: the extraction of the killed run is still there"
+        if [ ! -d "$work/www/example.com/.kvs-import-stage" ] || [ ! -d "$work/www/.kvs-import-example.org" ]; then
+            fail "$kind: a directory of the site or of another domain was removed"
+        fi
+    done
+    pass 'a repeated archive import reclaims the extraction of a killed run'
 }
 
 test_destination_marker_allows_a_repeat_of_the_same_source_only() {
@@ -3221,6 +3274,7 @@ test_settle_preserves_complete_entry_names
 test_nested_stage_preserves_site_entries
 test_stage_directory_follows_the_destination_filesystem
 test_a_hangup_leaves_no_extracted_copy
+test_a_repeated_archive_import_reclaims_the_extraction_of_a_killed_run
 test_destination_marker_allows_a_repeat_of_the_same_source_only
 test_take_over_moves_the_files_of_an_earlier_import
 test_url_domain_and_key_value_helpers

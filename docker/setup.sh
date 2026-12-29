@@ -2935,6 +2935,23 @@ import_inspect_directory() {
     fi
 }
 
+# import_remove_stale_stages <destination>
+# The extraction directories of an earlier run that was killed or lost its
+# power before it could remove them (import_stage_dir_for and
+# import_extract_cli_package name them). They hold a copy of the site and
+# its dump, and the room this run checks for. One setup runs at a time.
+import_remove_stale_stages() {
+    local destination="$1" resolved stage
+
+    resolved=$(readlink -f -- "$destination" 2>/dev/null) || resolved=$destination
+    for stage in "${resolved%/*}/.kvs-import-${resolved##*/}" "$resolved"/.kvs-import-stage.???????? \
+        "${destination%/*}/.kvs-import-${destination##*/}.cli."??????; do
+        [ -d "$stage" ] && [ ! -L "$stage" ] && [ -O "$stage" ] && [ "$(stat -c %a -- "$stage")" = 700 ] || continue
+        echo "  Removing the unfinished extraction of an earlier run: $stage"
+        rm -rf -- "$stage" || return 1
+    done
+}
+
 # An archive is listed and analysed before anything is extracted: the site
 # root, the dump, the uncompressed size, and nothing else that would land
 # in the webroot. The configuration files come out alone for the checks.
@@ -2947,6 +2964,7 @@ import_inspect_archive() {
     fi
     IMPORT_ARCHIVE=$(readlink -f -- "$IMPORT_ARCHIVE")
     IMPORT_ARCHIVE_COMMAND=$(import_archive_tools "$IMPORT_ARCHIVE") || exit 1
+    import_remove_stale_stages "/var/www/$DOMAIN" || exit 1
     echo "  Reading the archive listing..."
     listing=$(mktemp) || exit 1
     if ! import_archive_list "$IMPORT_ARCHIVE" "$IMPORT_ARCHIVE_COMMAND" > "$listing"; then
