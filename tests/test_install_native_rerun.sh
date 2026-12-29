@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC1091,SC2034,SC2154,SC2329
 # The second run of the native installer, over a site that is in place or
 # after a first run that was cut short: it finishes what is missing and loses
 # nothing the owner has. Each case sources the installer in its own shell.
@@ -51,7 +52,62 @@ interrupted_extraction_is_finished() {
     fail "setup_db.php was not extracted"
 }
 
+# What the owner's site needs around install_KVS: an archive to find, the
+# rewrites in place, a database that answers and a chown the test may run.
+installed_site() {
+  DOMAIN=example.com URL=example.com PHP=8.3
+  KVS_WWW_ROOT="$case_dir/www" KVS_NGINX_DIR="$case_dir/nginx" KVS_ARCHIVE_DIR="$case_dir/upload"
+  site="$KVS_WWW_ROOT/$DOMAIN"
+  mkdir -p "$site/admin/include" "$KVS_NGINX_DIR/globals" "$KVS_ARCHIVE_DIR" "$case_dir/bin"
+  echo '# rewrites' >"$KVS_NGINX_DIR/globals/kvs.conf"
+  printf '%s\n' '<?php' "\$config['project_url']=\"https://example.com\";" >"$site/admin/include/setup.php"
+  printf '%s\n' '<?php' "define('DB_LOGIN','example.com');" "define('DB_PASS','S3cret');" \
+    "define('DB_DEVICE','example.com');" >"$site/admin/include/setup_db.php"
+  printf '#!/bin/sh\nexit 0\n' >"$case_dir/bin/chown"
+  chmod +x "$case_dir/bin/chown"
+  PATH="$case_dir/bin:$PATH"
+  mariadb() {
+    case "$*" in
+      "") cat >>"$case_dir/sql" ;;
+      *information_schema.tables*) echo 180 ;;
+      *INITIAL_VERSION*) echo 7.0.2 ;;
+      *"SELECT User FROM mysql.user"*) printf 'User\nexample.com\n' ;;
+    esac
+  }
+}
+
+# The installer gives the database user the password setup_db.php holds. One
+# it could not read there got a new random password in MariaDB only, and the
+# site no longer reached its database.
+hand_edited_database_password_is_kept() {
+  local line sql
+  installed_site
+  while IFS='|' read -r line sql; do
+    printf '%s\n' '<?php' "define('DB_LOGIN','example.com');" "// define('DB_PASS','pass');" "$line" \
+      "define('DB_DEVICE','example.com');" >"$site/admin/include/setup_db.php"
+    rm -f "$case_dir/sql"
+    install_KVS >"$case_dir/log" 2>&1 || fail "the re-run refused $line: $(cat "$case_dir/log")"
+    grep -Fxq "ALTER USER \`example.com\`@localhost IDENTIFIED BY '$sql';" "$case_dir/sql" ||
+      fail "the database user lost the password of $line: $(cat "$case_dir/sql")"
+  done <<'LINES'
+define('DB_PASS','S3cret'); // was 'old'|S3cret
+define( 'DB_PASS', 'S3cret' );|S3cret
+define("DB_PASS", "a\$b\"c\x41");|a$b"cA
+DEFINE ('DB_PASS' , 'it\'s \\ ok');|it\'s \\ ok
+LINES
+
+  # A password only PHP can compute: the step stops before MariaDB changes.
+  for line in "define('DB_PASS', getenv('KVS_DB_PASS'));" "const DB_PASS = 'S3cret';" "require '/etc/kvs-db.php';"; do # pragma: allowlist secret
+    printf '%s\n' '<?php' "$line" >"$site/admin/include/setup_db.php"
+    rm -f "$case_dir/sql"
+    if install_KVS >"$case_dir/log" 2>&1; then fail "an unreadable database password was accepted: $line"; fi
+    [[ ! -e "$case_dir/sql" ]] || fail "the database user changed for $line: $(cat "$case_dir/sql")"
+    grep -q 'cannot read the database password' "$case_dir/log" || fail "the refusal gives no reason: $line"
+  done
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
+run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

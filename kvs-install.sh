@@ -1529,12 +1529,61 @@ extract_kvs_archive() {
 
 # The stock admin/include/setup_db.php carries the placeholders login, pass
 # and base; a configured file keeps the password KVS already connects with.
+# PHP's tokenizer reads a file edited by hand, however it is written (spaces,
+# double quotes, a commented line above). A configured file whose password
+# cannot be read fails: a new one, given to the database user alone, would
+# cut the site off from its database.
 read_kvs_database_password() {
-  local file="$1"
+  local file="$1" php_cli="php${PHP:-}" plain="^define\('DB_PASS','\K[^'\\\\]+(?='\);)"
 
   [ -f "$file" ] || return 0
-  grep -q "define('DB_PASS','pass')" "$file" && return 0
-  grep -oP "(?<=define\('DB_PASS',')[^']+" "$file" || true
+  # The line as KVS and this installer write it, the only one naming it.
+  if [ "$(grep -c DB_PASS "$file")" -eq 1 ]; then
+    grep -q "define('DB_PASS','pass')" "$file" && return 0
+    grep -oP "$plain" "$file" && return 0
+  fi
+  command -v "$php_cli" >/dev/null || php_cli=php
+  "$php_cli" -- "$file" <<'PHP'
+<?php
+$source = file_get_contents($argv[1]);
+if ($source === false) exit(1);
+if (strpos($source, '<?') === false) $source = '<?php ' . $source;
+$tokens = [];
+foreach (token_get_all($source) as $token) {
+    if (!is_array($token)) $token = [null, $token];
+    if (!in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) $tokens[] = $token;
+}
+function literal($token) {
+    if (($token[0] ?? null) !== T_CONSTANT_ENCAPSED_STRING) return null;
+    $body = substr($token[1], 1, -1);
+    if ($token[1][0] === "'") return strtr($body, ['\\\\' => '\\', "\\'" => "'"]);
+    if ($token[1][0] !== '"') return null;
+    return preg_replace_callback('~\\\\([\\\\$"nrtvef]|[0-7]{1,3}|x[\da-fA-F]{1,2}|u\{[\da-fA-F]+\})~', function ($m) {
+        return $m[1] === '$' || $m[1] === '"' ? $m[1] : json_decode('"' . (
+            ctype_digit($m[1]) ? sprintf('\u%04x', octdec($m[1]) & 255) : (
+            $m[1][0] === 'x' ? sprintf('\u%04x', hexdec(substr($m[1], 1))) : (
+            strlen($m[1]) > 1 ? sprintf('\u%04x', hexdec(substr($m[1], 2, -1))) :
+            strtr($m[0], ['\v' => '\u000b', '\e' => '\u001b'])))) . '"');
+    }, $body);
+}
+$passwords = [];
+$elsewhere = false;
+foreach ($tokens as $i => $token) {
+    if (in_array($token[0], [T_INCLUDE, T_INCLUDE_ONCE, T_REQUIRE, T_REQUIRE_ONCE], true) ||
+        trim($token[1], '\'"') === 'DB_PASS') $elsewhere = true;
+    if (strtolower(ltrim($token[1], '\\')) !== 'define' || ($tokens[$i+1][1] ?? '') !== '(' ||
+        literal($tokens[$i+2] ?? null) !== 'DB_PASS' || ($tokens[$i+3][1] ?? '') !== ',') continue;
+    $end = $tokens[$i+5][1] ?? '';
+    $passwords[] = $end === ')' || $end === ',' ? literal($tokens[$i+4]) : null;
+}
+// A file without any password (an empty one) has none to keep.
+if (!$passwords && !$elsewhere) exit;
+if (count($passwords) !== 1 || (string) $passwords[0] === '') {
+    fwrite(STDERR, "ERROR: cannot read the database password from $argv[1]: expected one define('DB_PASS', '...') with a plain string\n");
+    exit(1);
+}
+echo $passwords[0], "\n";
+PHP
 }
 
 # PHP's tokenizer distinguishes quoted literals from interpolation and ignores
@@ -1884,8 +1933,11 @@ kvs_database_initial_version() {
 # import cut part way leaves some tables without it, and importing again over
 # them would collide, so the install stops and says so instead.
 provision_kvs_database() {
-    local kvs_path="$1" domain="$2" password="$3" table_count prefix version
+    local kvs_path="$1" domain="$2" password="$3" table_count prefix version sql_password
 
+    # The password as an SQL string: one an owner chose may hold a quote.
+    sql_password=${password//\\/\\\\}
+    sql_password=${sql_password//\'/\\\'}
     prefix=$(KVS_PATH="$kvs_path" kvs_tables_prefix) || return 1
     if ! mariadb -e "USE \`$domain\`" 2>/dev/null; then
         echo "Creating database $domain..."
@@ -1899,13 +1951,13 @@ provision_kvs_database() {
 
     if ! mariadb -e "SELECT User FROM mysql.user WHERE User='$domain' AND Host='localhost'" | grep -q "$domain"; then
         echo "Creating user $domain..."
-        if ! mariadb <<<"CREATE USER \`$domain\`@localhost IDENTIFIED BY '${password}';"; then
+        if ! mariadb <<<"CREATE USER \`$domain\`@localhost IDENTIFIED BY '${sql_password}';"; then
             echo "${red}Could not create the database user${normal}" >&2
             return 1
         fi
     else
         echo "User $domain already exists, updating password..."
-        if ! mariadb <<<"ALTER USER \`$domain\`@localhost IDENTIFIED BY '${password}';"; then
+        if ! mariadb <<<"ALTER USER \`$domain\`@localhost IDENTIFIED BY '${sql_password}';"; then
             echo "${red}Could not update the database user${normal}" >&2
             return 1
         fi
@@ -2045,7 +2097,7 @@ function install_KVS() {
     install_kvs_rewrites "$KVS_PATH" "$archive_dir" || return $?
     if [[ -n "$fresh_archive" ]]; then rm -- "$fresh_archive" || return 1; fi
     # An installed site keeps the password KVS already connects with.
-    existing_password=$(read_kvs_database_password "$KVS_PATH/admin/include/setup_db.php")
+    existing_password=$(read_kvs_database_password "$KVS_PATH/admin/include/setup_db.php") || return $?
     if [[ -n "$existing_password" ]]; then
         databasepassword="$existing_password"
         echo "Using existing database password from setup_db.php"
