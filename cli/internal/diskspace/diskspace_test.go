@@ -3,6 +3,8 @@ package diskspace
 import (
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestAvail(t *testing.T) {
@@ -61,5 +63,21 @@ func TestMeasureNamesTheDevice(t *testing.T) {
 	}
 	if missing.Device != space.Device {
 		t.Errorf("device of a missing directory = %d, want the %d of its parent", missing.Device, space.Device)
+	}
+}
+
+// The blocks are counted in fragments, which a network filesystem may give
+// apart from the size it likes to read and write in: a directory of a ZFS
+// server mounted with sshfs answers 512 bytes and 128 KiB.
+func TestMeasureCountsBlocksInFragments(t *testing.T) {
+	previous := statfs
+	t.Cleanup(func() { statfs = previous })
+	statfs = func(_ string, st *unix.Statfs_t) error {
+		*st = unix.Statfs_t{Bsize: 128 << 10, Frsize: 512, Blocks: 40 << 21, Bfree: 3 << 21, Bavail: 2 << 21}
+		return nil
+	}
+	space, err := Measure(t.TempDir())
+	if err != nil || space.Avail != 2<<30 || space.Size != 40<<30 {
+		t.Errorf("Measure = %+v, %v; want 2 GiB free of 40 GiB", space, err)
 	}
 }

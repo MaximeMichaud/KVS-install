@@ -27,6 +27,10 @@ type Space struct {
 	ReadOnly         bool
 }
 
+// statfs reads a filesystem; a variable so a test can answer for one the
+// machine does not have.
+var statfs = unix.Statfs
+
 // Measure reads the filesystem under path. A path that does not exist yet,
 // which is what a state directory looks like before the first upgrade, is
 // measured on the nearest parent that does.
@@ -40,9 +44,12 @@ func Measure(path string) (Space, error) {
 	}
 	for {
 		var st unix.Statfs_t
-		err := unix.Statfs(dir, &st)
+		err := statfs(dir, &st)
 		if err == nil {
-			space := Space{Avail: int64(st.Bavail) * st.Bsize, Size: int64(st.Blocks) * st.Bsize,
+			// Blocks are counted in units of Frsize. Bsize is the size the
+			// filesystem prefers for I/O, which FUSE may report larger; the
+			// kernel sets Frsize to Bsize when a filesystem leaves it out.
+			space := Space{Avail: int64(st.Bavail) * st.Frsize, Size: int64(st.Blocks) * st.Frsize,
 				Files: st.Files, FreeFiles: st.Ffree, ReadOnly: st.Flags&unix.ST_RDONLY != 0}
 			var info unix.Stat_t
 			if unix.Stat(dir, &info) == nil {
