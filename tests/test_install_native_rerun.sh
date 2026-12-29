@@ -138,9 +138,62 @@ setup_php_programs_exist_on_the_server() {
   programs /usr/local/bin convert "/usr/bin/php8.3 /usr/local/bin/ffmpeg /usr/bin/magick /usr/bin/mysqldump"
 }
 
+# The nginx step over the site of installed_site, with a package manager and
+# an nginx that say yes; NGINX_RC makes nginx reject the configuration.
+nginx_step() {
+  VERSION_ID=13 OS=debian USE_WWW=false APT_SOURCES_DIR="$case_dir" NGINX_RC=0
+  NGINX_MIME_TYPES="$case_dir/mime.types"
+  echo 'text/css css; application/javascript js;' >"$NGINX_MIME_TYPES"
+  set_site_hostnames
+  check_ports() { :; }
+  curl() { :; }
+  gpg() { :; }
+  lsb_release() { echo trixie; }
+  apt-get() { :; }
+  openssl() { [[ "$1" != dhparam ]] || : >"$3"; }
+  nginx() { return "$NGINX_RC"; }
+  service() { echo "$*" >>"$case_dir/services"; }
+}
+
+# conf.d is written again on every run, with the site disabled until the
+# certificate step. Over a live site any failure in between (a download, the
+# database, a full disk) left it down for good.
+live_site_stays_enabled_through_the_run() {
+  local conf
+  installed_site
+  nginx_step
+  conf="$KVS_NGINX_DIR/conf.d"
+  mkdir -p "$conf" "$KVS_NGINX_DIR/ssl/$DOMAIN"
+  echo '# live' >"$conf/$DOMAIN.conf"
+  echo certificate >"$KVS_NGINX_DIR/ssl/$DOMAIN/cert.pem"
+  echo key >"$KVS_NGINX_DIR/ssl/$DOMAIN/key.pem"
+
+  aptinstall_nginx >"$case_dir/log" 2>&1 || fail "the nginx step failed: $(cat "$case_dir/log")"
+  grep -qs 'listen  *443' "$conf/$DOMAIN.conf" || fail "the live site is off after the nginx step: $(ls "$conf")"
+  [[ ! -e "$conf/sslgen.conf" && ! -e "$conf/$DOMAIN.conf.disabled" ]] ||
+    fail "the challenge server hides the live site: $(ls "$conf")"
+  grep -q 'letsencrypt.conf' "$conf/$DOMAIN.conf" || fail "the site does not answer the ACME challenge"
+
+  # The certificate step finds it enabled: a check, a restart, no change.
+  : >"$case_dir/services"
+  enable_site_vhost >"$case_dir/log" 2>&1 || fail "the certificate step refused the enabled site: $(cat "$case_dir/log")"
+  [[ "$(cat "$case_dir/services")" == "nginx restart" ]] || fail "nginx was not restarted for the certificate"
+  NGINX_RC=1
+  if enable_site_vhost >/dev/null 2>&1; then fail "a configuration nginx rejects passed"; fi
+  [[ -f "$conf/$DOMAIN.conf" ]] || fail "a rejected configuration turned the site off"
+
+  # Without a certificate or without a site, the challenge server comes first.
+  NGINX_RC=0
+  rm "$KVS_NGINX_DIR/ssl/$DOMAIN/key.pem"
+  aptinstall_nginx >"$case_dir/log" 2>&1 || fail "a run without a certificate failed: $(cat "$case_dir/log")"
+  [[ -f "$conf/sslgen.conf" && -f "$conf/$DOMAIN.conf.disabled" && ! -e "$conf/$DOMAIN.conf" ]] ||
+    fail "a site without a certificate was enabled: $(ls "$conf")"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
+run_case "a live site stays enabled through the run" live_site_stays_enabled_through_the_run
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

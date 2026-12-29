@@ -1323,6 +1323,15 @@ function aptinstall_nginx() {
       rm -rf -- "$staging"
 	  # Custom KVS NGINX conf
       #curl -fsSL https://raw.githubusercontent.com/MaximeMichaud/KVS-install/main/conf/nginx/kvs.conf -o /etc/nginx/globals/kvs.conf
+      # An installed site that has its certificate goes back online here:
+      # left to the certificate step, it would answer nothing while the
+      # steps in between run, and stay down when one of them fails. Its
+      # port 80 server answers the ACME challenge as sslgen.conf does.
+      if [[ -f "${KVS_WWW_ROOT:-/var/www}/$DOMAIN/admin/include/setup_db.php" &&
+          -s "$nginx_dir/ssl/$DOMAIN/cert.pem" && -s "$nginx_dir/ssl/$DOMAIN/key.pem" ]] &&
+          enable_site_vhost; then
+        return 0
+      fi
       # A restart with a configuration nginx rejects would stop it.
       nginx -t -q || return $?
       service nginx restart
@@ -2493,6 +2502,15 @@ enable_site_vhost() {
     local conf_dir="${KVS_NGINX_DIR:-/etc/nginx}/conf.d"
     local site="$conf_dir/$DOMAIN.conf"
 
+    if [[ -e "$site" && ! -e "$site.disabled" ]]; then
+        # The nginx step turned it on already, over an installed site.
+        if ! nginx -t -q; then
+            echo "${red}ERROR: nginx rejects its configuration and was not restarted; it keeps running with the previous one${normal}" >&2
+            return 1
+        fi
+        service nginx restart
+        return
+    fi
     mv -f -- "$site.disabled" "$site" || return $?
     if [[ -e "$conf_dir/sslgen.conf" ]]; then
         mv -f -- "$conf_dir/sslgen.conf" "$conf_dir/sslgen.conf.off" || return $?
