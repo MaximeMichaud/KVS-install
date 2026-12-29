@@ -4099,7 +4099,7 @@ docker_install_locked() {
       echo "${red}Git pull failed, re-cloning...${normal}"
       BACKUP_DIR=$(user_data_backup_dir) || return $?
       backup_user_data "$INSTALL_DIR" "$BACKUP_DIR" || return $?
-      cd "${INSTALL_DIR%/*}" || return $?
+      cd "$(dirname -- "$INSTALL_DIR")" || return $?
       clone_kvs_install "$INSTALL_DIR" "$BACKUP_DIR"
       clone_status=$?
       if ((clone_status != 0)); then

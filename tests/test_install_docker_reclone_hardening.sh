@@ -292,6 +292,43 @@ test_successful_reclone_replaces_the_copy_and_restores_user_data() {
   [[ ! -e "$KVS_BACKUP_DIR" ]] || fail "the temporary backup was not removed after the restore" || return 1
 }
 
+# An installation right below / is cloned again too: bash 5.3 refuses the
+# empty name the directory above it used to be reduced to. A user namespace
+# gives the test a root directory of its own, where the host allows one.
+test_reclone_right_below_the_root_directory() {
+  local temp_dir dir
+  temp_dir=$(mktemp -d)
+  trap 'rm -rf "$temp_dir"' RETURN
+
+  unshare -rm true 2>/dev/null || { echo "skip: no user namespace here"; return 0; }
+  mkdir "$temp_dir"/{usr,dev,etc,proc,tmp,repo}
+  for dir in /bin /lib /lib64 /sbin; do
+    [[ ! -e "$dir" ]] || ln -s "usr$dir" "$temp_dir$dir"
+  done
+  {
+    echo 'source /repo/kvs-install.sh'
+    # Bash before 5.3 stays where it is instead.
+    declare -f docker ensure_docker_prerequisites seed_installation git_that_clones_only
+    cat <<'EOF'
+cd() { [[ $# -eq 0 || -n $1 ]] && builtin cd "$@"; }
+git() { git_that_clones_only "$@"; }
+seed_installation /kvs
+KVS_INSTALL_DIR=/kvs KVS_BACKUP_DIR=/saves dockerInstall
+EOF
+  } >"$temp_dir/run.sh"
+  # shellcheck disable=SC2016
+  unshare -rm bash -c '
+    for dir in /usr /dev /etc /proc; do mount --rbind "$dir" "$1$dir" || exit 75; done
+    mount --bind "$2" "$1/repo" || exit 75
+    exec chroot "$1" /usr/bin/bash /run.sh
+  ' _ "$temp_dir" "$REPO_DIR" >"$temp_dir/out" 2>&1
+  case $? in
+    0) grep -q setup-ran "$temp_dir/out" && grep -qx fresh "$temp_dir/kvs/docker/docker-compose.yml" ;;
+    75) echo "skip: no private root directory here" ;;
+    *) false ;;
+  esac || fail "the installation in /kvs was not cloned again: $(cat "$temp_dir/out")"
+}
+
 # KVS_BACKUP_DIR may name a directory of the operator: its other files and its
 # mode stay. A relative one is taken from where the installer was started,
 # not from the copy the new clone replaces. An archive saved there by a run
@@ -1625,6 +1662,7 @@ run_test "unreachable remote keeps the installed copy" test_unreachable_remote_k
 run_test "successful re-clone replaces the copy and restores user data" test_successful_reclone_replaces_the_copy_and_restores_user_data || failures=$((failures + 1))
 run_test "rewritten branch keeps the files the setup wrote" test_rewritten_branch_keeps_the_files_the_setup_wrote || failures=$((failures + 1))
 run_test "a new clone keeps the files added to the copy" test_reclone_keeps_the_files_added_to_the_copy || failures=$((failures + 1))
+run_test "an installation right below / is cloned again" test_reclone_right_below_the_root_directory || failures=$((failures + 1))
 run_test "the backup directory of the operator is left as it was" test_backup_directory_of_the_operator || failures=$((failures + 1))
 run_test "a broken staged archive is refused" test_a_broken_staged_archive_is_refused || failures=$((failures + 1))
 run_test "an installation kvsctl manages is refused" test_kvsctl_managed_install_is_refused || failures=$((failures + 1))
