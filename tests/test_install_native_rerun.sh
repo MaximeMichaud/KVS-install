@@ -272,12 +272,51 @@ ACME
   issue selfsigned replaced "a self-signed certificate"
 }
 
+# acme.sh as install_acme.sh meets it: a source tree under /root, the script
+# it installed, and what it was asked to issue in the file "issued".
+acme_step() {
+  DOMAIN=example.com URL=example.com SSL_PROVIDER=letsencrypt EMAIL=admin@example.com SERVER_IP=192.0.2.10
+  KVS_NGINX_DIR="$case_dir/nginx"
+  command mkdir -p "$case_dir/root/acme.sh"
+  printf '#!/bin/sh\ntouch %q\n' "$case_dir/installed" >"$case_dir/root/acme.sh/acme.sh"
+  chmod +x "$case_dir/root/acme.sh/acme.sh"
+  cd() { builtin cd "${1/#\/root/$case_dir/root}"; }
+  mkdir() { command mkdir "${@/#\/var\/www/$case_dir/www}"; }
+  ufw() { :; }; chown() { :; }; service() { :; }; dig() { :; }
+  enable_site_vhost() { :; }
+  /root/.acme.sh/acme.sh() {
+    case $1 in
+      --info) [[ ! -e "$case_dir/domain.conf" ]] || echo "DOMAIN_CONF=$case_dir/domain.conf" ;;
+      --issue) printf '%s\n' "$*" >"$case_dir/issued" ;;
+    esac
+  }
+  issue_site_certificate() { "$@"; }
+}
+
+# acme.sh takes another list of names for a new certificate and replaces the
+# valid one. A re-run without an answer about www's address, or with a name
+# the owner added, asked for fewer names than the site has.
+certificate_names_survive_the_rerun() {
+  acme_step
+  printf '%s\n' "Le_Domain='example.com'" "Le_Alt='www.example.com,media.example.com'" >"$case_dir/domain.conf"
+  install_acme.sh >"$case_dir/log" 2>&1 || fail "the certificate step failed: $(cat "$case_dir/log")"
+  grep -q -- '^--issue -d example.com -d www.example.com -d media.example.com -w ' "$case_dir/issued" ||
+    fail "the certificate loses names: $(cat "$case_dir/issued")"
+  # No other name saved, then a www record that points here.
+  printf '%s\n' "Le_Domain='example.com'" "Le_Alt='no'" >"$case_dir/domain.conf"
+  dig() { echo 192.0.2.10; }
+  install_acme.sh >"$case_dir/log" 2>&1 || fail "the certificate step failed: $(cat "$case_dir/log")"
+  grep -q -- '^--issue -d example.com -d www.example.com -w ' "$case_dir/issued" ||
+    fail "wrong names after a first certificate: $(cat "$case_dir/issued")"
+}
+
 run_case "an interrupted extraction is finished by the next run" interrupted_extraction_is_finished
 run_case "a hand-edited database password is kept" hand_edited_database_password_is_kept
 run_case "the programs setup.php names exist on the server" setup_php_programs_exist_on_the_server
 run_case "a live site stays enabled through the run" live_site_stays_enabled_through_the_run
 run_case "the nginx files a run replaces are kept" replaced_nginx_files_are_kept
 run_case "a valid certificate survives a failed issue" valid_certificate_survives_a_failed_issue
+run_case "the names of the certificate survive the run" certificate_names_survive_the_rerun
 
 ((failures == 0)) || { echo "$failures case(s) failed" >&2; exit 1; }
 echo "All native re-run cases passed"

@@ -2299,10 +2299,18 @@ dns_record_points_here() {
 # Names to put on the certificate: the apex always, www only when the site
 # uses it or when its record already points here. A www record hosted
 # elsewhere would otherwise fail its challenge and sink the whole issuance.
+# The names acme.sh already renews stay (its path is the argument): with one
+# less, it replaces a certificate that is still valid by one without it.
 certificate_domain_names() {
-  local names="-d $DOMAIN"
+  local names="-d $DOMAIN" saved name
 
-  if [[ "${USE_WWW:-false}" == "true" ]] || dns_record_points_here "www.$DOMAIN"; then
+  saved=$(acme_saved_setting "$(acme_domain_conf "${1:-}")" Le_Alt)
+  [[ "$saved" != no ]] || saved=""
+  for name in ${saved//,/ }; do
+    names="$names -d $name"
+  done
+  if [[ " $names " != *" www.$DOMAIN "* ]] &&
+     { [[ "${USE_WWW:-false}" == "true" ]] || dns_record_points_here "www.$DOMAIN"; }; then
     names="$names -d www.$DOMAIN"
   fi
   printf '%s\n' "$names"
@@ -2619,7 +2627,7 @@ function install_acme.sh() {
     # Build acme.sh command based on provider. The clone above is the current
     # acme.sh, which refuses an ec-256 key without --force since 3.1.8; every
     # version takes ec-384. A certificate that is still valid is kept as it is.
-    ACME_ARGS="--issue $(certificate_domain_names) -w /var/www/_letsencrypt --keylength ec-384"
+    ACME_ARGS="--issue $(certificate_domain_names /root/.acme.sh/acme.sh) -w /var/www/_letsencrypt --keylength ec-384"
 
     # shellcheck disable=SC2086  # Intentional word splitting for multiple flags
     issue_site_certificate /root/.acme.sh/acme.sh $ACME_ARGS "${server_args[@]}" || return $?
