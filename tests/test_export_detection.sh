@@ -188,8 +188,30 @@ test_double_quoted_values_keep_what_php_keeps() {
     pass 'a double quoted value keeps what PHP keeps'
 }
 
+# entry <path>: "kind|state" of an entry of the report.
+entry() { sed -n "s#^entry_[0-9]*=$1|[^|]*|##p" "$OUT"; }
+
+# contents on a network mount, wanted, but not its sources: the exclusion
+# was dropped for the wider inclusion, and the sources were copied.
+test_an_exclusion_inside_an_included_path_holds() {
+    local site="$TEST_DIR/nested"
+
+    make_site "$site"
+    mkdir -p "$site/contents/videos_sources" "$site/.well-known/keep" "$site/backup/old"
+    echo source > "$site/contents/videos_sources/1.mp4"
+    run_export archive -y --no-size --include contents --exclude contents/videos_sources -o "$TEST_DIR/nested.tar" "$site" ||
+        fail "the archive must be written: $(cat "$ERR")"
+    tar -tf "$TEST_DIR/nested.tar" > "$OUT"
+    grep -q '^www/contents/videos/1.mp4$' "$OUT" || fail 'the included directory must travel'
+    grep -q '^www/contents/videos_sources' "$OUT" && fail 'a path named with --exclude must stay behind'
+    run_export detect --no-size --exclude contents/videos --include contents/videos "$site" || fail "detect must succeed: $(cat "$ERR")"
+    [ "$(entry contents/videos)" = 'kvs|copied' ] || fail "the same path in both lists travels, as before: $(entry contents/videos)"
+    pass 'an exclusion inside an included path holds'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
 test_a_computed_database_setting_never_reaches_another_database
 test_double_quoted_values_keep_what_php_keeps
+test_an_exclusion_inside_an_included_path_holds

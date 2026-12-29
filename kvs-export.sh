@@ -203,6 +203,7 @@ SITE_LINKS_READ="no"
 EXTERNAL_LINKS=()
 EXTERNAL_ENTRIES=()
 KVS_FIELD=""
+KVS_LISTED=""
 KVS_RESOLVED=""
 KVS_LINK_TEXT=""
 EXTERNAL_LINKS_COUNT=0
@@ -1785,21 +1786,19 @@ kvs_in_word_list() {
 }
 
 # kvs_path_listed <relative path> <paths...>: the path, or a parent of it,
-# is among the arguments.
+# is among the arguments. KVS_LISTED is the closest of them.
 kvs_path_listed() {
     local rel="$1"
     local item
 
     shift
+    KVS_LISTED=""
     for item in "$@"; do
-        if [ "$item" = "$rel" ]; then
-            return 0
-        fi
-        case $rel in
-            "$item"/*) return 0 ;;
+        case $rel/ in
+            "$item"/*) [ "${#item}" -lt "${#KVS_LISTED}" ] || KVS_LISTED=$item ;;
         esac
     done
-    return 1
+    [ -n "$KVS_LISTED" ]
 }
 
 kvs_path_under() {
@@ -2010,6 +2009,7 @@ kvs_collect_entries() {
     local kind
     local state
     local i
+    local named
 
     kvs_drop_missing_path_options
     ENTRY_PATHS=()
@@ -2044,10 +2044,16 @@ kvs_collect_entries() {
         case $kind in
             transient | hidden | network:* | debuglog) state="excluded" ;;
         esac
+        # Of an excluded and an included path, the closest one decides:
+        # --include contents --exclude contents/videos_sources leaves the
+        # sources behind.
+        named=""
         if kvs_path_listed "$rel" ${OPT_EXCLUDES[@]+"${OPT_EXCLUDES[@]}"}; then
             state="excluded"
+            named=$KVS_LISTED
         fi
-        if [ "$kind" != "transient" ] && kvs_path_listed "$rel" ${OPT_INCLUDES[@]+"${OPT_INCLUDES[@]}"}; then
+        if [ "$kind" != "transient" ] && kvs_path_listed "$rel" ${OPT_INCLUDES[@]+"${OPT_INCLUDES[@]}"} &&
+            [ "${#KVS_LISTED}" -ge "${#named}" ]; then
             state="copied"
         fi
         if [ "$kind" = ancestor-link ]; then
