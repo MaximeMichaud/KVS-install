@@ -3752,17 +3752,23 @@ update_kvs_install() {
 # (the .env, the archive, the import markers and nginx rules kept for the
 # next pass, a staged dump, the DH parameters, a Compose override, the
 # logs) without a move. Local edits of tracked files go, as with a new
-# clone; they are named first.
+# clone; they are named first, and so is the commit the copy was on when the
+# branch does not hold it: edits committed there can still be read from it.
 reset_kvs_install() {
   local branch
   local -a edited
 
+  # The pull may have stopped in a rebase (pull.rebase), off the branch.
+  git rebase --abort >/dev/null 2>&1 || true
   branch=$(branch_to_install "$PWD" origin)
   git fetch origin "$branch" || return $?
   mapfile -t edited < <(git diff --name-only HEAD 2>/dev/null)
   if ((${#edited[@]} > 0)); then
     echo "${yellow}Local changes to these files are replaced by the repository version:${normal}"
     printf '  %s\n' "${edited[@]}"
+  fi
+  if ! git merge-base --is-ancestor HEAD FETCH_HEAD; then
+    echo "${yellow}The copy was at commit $(git rev-parse HEAD), which the repository version does not hold. An edit you committed there is replaced too: git -C $PWD log $(git rev-parse --short FETCH_HEAD)..$(git rev-parse --short HEAD)${normal}"
   fi
   git checkout --force -B "$branch" FETCH_HEAD
 }

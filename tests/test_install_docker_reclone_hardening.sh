@@ -1347,9 +1347,10 @@ test_rewritten_branch_keeps_the_files_the_setup_wrote() {
 # A copy installed from a branch follows it, also when a later run does not
 # repeat KVS_INSTALL_BRANCH and cannot pull: a local edit is in the way
 # (edited), or the copy is cloned again (locked). It moves to main once the
-# branch is gone.
+# branch is gone. An edit committed in the copy is replaced as well: the
+# commit that holds it is named, also when a rebase stopped the pull.
 test_a_branch_copy_stays_on_its_branch() {
-  local temp_dir upstream case_name install_dir expected
+  local temp_dir upstream case_name install_dir expected mine
   temp_dir=$(mktemp -d)
   trap 'rm -rf "$temp_dir"' RETURN
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -1364,7 +1365,7 @@ test_a_branch_copy_stays_on_its_branch() {
       *) command git "${@/#https:*/$upstream}" ;;
     esac
   }
-  for case_name in edited locked gone; do
+  for case_name in edited committed rebased locked gone; do
     upstream="$temp_dir/$case_name/upstream"
     install_dir="$temp_dir/$case_name/install"
     export KVS_INSTALL_DIR="$install_dir" KVS_BACKUP_DIR="$temp_dir/$case_name/backup"
@@ -1380,6 +1381,12 @@ test_a_branch_copy_stays_on_its_branch() {
     expected=trial
     case $case_name in
       edited) printf 'services: {mine: {}}\n' >"$install_dir/docker/docker-compose.yml" ;;
+      committed | rebased)
+        printf 'services: {mine: {}}\n' >"$install_dir/docker/docker-compose.yml"
+        command git -C "$install_dir" commit -q -a -m mine || return 1
+        [[ $case_name == committed ]] || command git -C "$install_dir" config pull.rebase true
+        mine=$(command git -C "$install_dir" rev-parse HEAD)
+        ;;
       locked) touch "$install_dir/.git/index.lock" ;;
       gone)
         expected=main
@@ -1390,6 +1397,8 @@ test_a_branch_copy_stays_on_its_branch() {
     [[ "$(command git -C "$install_dir" branch --show-current)" == "$expected" &&
       "$(command git -C "$install_dir" rev-parse HEAD)" == "$(command git -C "$upstream" rev-parse "$expected")" ]] ||
       fail "the copy is on $(command git -C "$install_dir" branch --show-current), not on $expected ($case_name): $(cat "$temp_dir/out")" || return 1
+    [[ $case_name != committed && $case_name != rebased ]] || grep -Fq "The copy was at commit $mine" "$temp_dir/out" ||
+      fail "the commit that held the edit is not named ($case_name): $(cat "$temp_dir/out")" || return 1
   done
 }
 
