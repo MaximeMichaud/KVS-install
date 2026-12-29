@@ -1499,7 +1499,8 @@ import_archive_list() {
 # and the other top-level entries, which are extracted into the staging
 # directory but never reach the site (a readme, a saved vhost, listing
 # junk). Refuses members that would escape the destination, more or less
-# than one site and more or less than one dump.
+# than one site (a copy inside the site is part of it) and more or less than
+# one dump.
 import_archive_analyze() {
     local listing="$1" result
 
@@ -1516,8 +1517,7 @@ import_archive_analyze() {
             if (name ~ /^__MACOSX(\/|$)/ || base(name) == ".DS_Store" || base(name) == "Thumbs.db") next
             if (type == "f") total += size
             if (name ~ /(^|\/)admin\/include\/setup\.php$/) {
-                roots++
-                root = substr(name, 1, length(name) - length("admin/include/setup.php"))
+                sites[substr(name, 1, length(name) - length("admin/include/setup.php"))] = 1
             }
             count++
             names[count] = name
@@ -1527,6 +1527,16 @@ import_archive_analyze() {
             if (unsafe) {
                 printf "ERROR: the archive holds %d member(s) with an absolute path or \"..\" (%s)\n", unsafe, unsafe_first
                 exit 1
+            }
+            # A copy of the site kept in one of its folders comes along with
+            # its files: only a site outside every other one counts.
+            roots = 0; root = ""
+            for (site in sites) {
+                outer = 1
+                for (other in sites) {
+                    if (other != site && (other == "" || index(site, other) == 1)) outer = 0
+                }
+                if (outer) { roots++; root = site }
             }
             if (roots == 0) {
                 print "ERROR: the archive holds no KVS site (admin/include/setup.php is missing)"

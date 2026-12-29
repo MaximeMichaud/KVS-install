@@ -360,6 +360,27 @@ test_analysis_refuses_what_would_pollute_the_webroot() {
     import_archive_list "$TMP_ROOT/twosites.tar" tar > "$TMP_ROOT/twosites.list"
     import_archive_analyze "$TMP_ROOT/twosites.list" 2>/dev/null && fail "two sites must be refused"
 
+    # A copy of the site kept inside it is one of its folders, not a site of
+    # its own, with the site in a folder or at the top of the archive.
+    layout=$(make_layout sitecopy www/ database.sql.gz)
+    make_site "$layout/www/old" /home/old/www
+    make_site "$layout/www/backup/2024" /home/old/www
+    archive_of "$layout" "$TMP_ROOT/sitecopy.tar"
+    import_archive_list "$TMP_ROOT/sitecopy.tar" tar > "$TMP_ROOT/sitecopy.list"
+    result=$(import_archive_analyze "$TMP_ROOT/sitecopy.list") || fail "copies of the site inside it must be accepted"
+    [ "$(import_field "$result" 1)" = "www/" ] || fail "the root must be the outer site: got '$(import_field "$result" 1)'"
+    printf 'f\t10\told/admin/include/setup.php\nf\t10\tadmin/include/setup.php\nf\t10\tdatabase.sql\n' > "$TMP_ROOT/topcopy.list"
+    result=$(import_archive_analyze "$TMP_ROOT/topcopy.list") || fail "a copy inside a site at the top level must be accepted"
+    [ -z "$(import_field "$result" 1)" ] || fail "the root must be the top level: got '$(import_field "$result" 1)'"
+    # Two sites side by side stay refused, whatever each one holds.
+    layout=$(make_layout copyandother www/ database.sql.gz)
+    make_site "$layout/www/old" /home/old/www
+    make_site "$layout/www2" /home/other
+    archive_of "$layout" "$TMP_ROOT/copyandother.tar"
+    import_archive_list "$TMP_ROOT/copyandother.tar" tar > "$TMP_ROOT/copyandother.list"
+    import_archive_analyze "$TMP_ROOT/copyandother.list" 2> "$TMP_ROOT/copyandother.err" && fail "a second site must be refused next to a copy"
+    grep -q 'holds 2 KVS sites' "$TMP_ROOT/copyandother.err" || fail "the refusal must count the sites, not their copies: $(cat "$TMP_ROOT/copyandother.err")"
+
     printf 'f\t10\t../evil\nf\t10\twww/admin/include/setup.php\nf\t10\tdatabase.sql\n' > "$TMP_ROOT/traversal.list"
     import_archive_analyze "$TMP_ROOT/traversal.list" 2> "$TMP_ROOT/traversal.err" && fail "a member with .. must be refused"
     grep -q '\.\.' "$TMP_ROOT/traversal.err" || fail "the refusal must mention the traversal"
