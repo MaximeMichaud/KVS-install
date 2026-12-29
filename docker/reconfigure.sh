@@ -255,7 +255,8 @@ set_env_value() {
         ! temp_file=$(mktemp ./.env.tmp.XXXXXX); then
         return 1
     fi
-    if ! sed "/^${key}=/d" .env > "$temp_file" ||
+    # The second expression ends the last line when an editor left it open.
+    if ! sed -e "/^${key}=/d" -e "\$a\\" .env > "$temp_file" ||
         ! printf '%s=%s\n' "$key" "$value" >> "$temp_file" ||
         ! chmod 600 "$temp_file"; then
         rm -f -- "$temp_file"

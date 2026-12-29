@@ -1244,6 +1244,21 @@ for provider in letsencrypt selfsigned; do
     done
 done
 
+# Several editors save .env without a final newline. The settings the script
+# writes back must not be glued to the last line.
+create_fixture env-no-final-newline
+printf '%s' "$(<"$TEST_ROOT/env-no-final-newline/.env")" > \
+    "$TEST_ROOT/env-no-final-newline/.env.edited"
+mv "$TEST_ROOT/env-no-final-newline/.env.edited" "$TEST_ROOT/env-no-final-newline/.env"
+run_case env-no-final-newline
+assert_success ".env without a final newline: $(tail -n 3 "$LAST_DIR/output.log")"
+assert_eq single "$(fixture_env_value "$LAST_DIR" MODE)" \
+    "the last setting of .env was changed"
+assert_eq 443 "$(fixture_env_value "$LAST_DIR" PROJECT_HTTPS_PORT)" \
+    "a setting was not written on its own line"
+assert_eq '' "$(grep -vE '^[A-Z_]+=' "$LAST_DIR/.env" || true)" \
+    "writing .env added a line without a setting"
+
 # An unrelated exported profile must not enable a service absent from .env.
 create_fixture profiles-absent
 sed -i '/^COMPOSE_PROFILES=/d' "$TEST_ROOT/profiles-absent/.env"
