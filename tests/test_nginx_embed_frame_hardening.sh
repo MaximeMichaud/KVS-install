@@ -99,4 +99,25 @@ assert_embed_player_not_frame_restricted \
     "${ROOT_DIR}/docker/multi-site/nginx/kvs-caddy.conf.template"
 run_rendered_template_case
 
+# Caddy, in front of the multi-site one, must not put back the header that
+# Nginx leaves out of the embed player.
+assert_caddy_route_leaves_frame_options_to_nginx() {
+    local work="${TEST_DIR}/route" route
+
+    mkdir -p "$work/docker"
+    (cd "$ROOT_DIR/docker" && cp --parents bin/resolve-bases.sh images.lock lib/kvs-php.sh \
+        init/lib/kvs-archive.sh multi-site/site-manager.sh "$work/docker")
+    mkdir -p "$work/docker/multi-site/caddy/sites"
+    bash "$work/docker/multi-site/site-manager.sh" proxy-config example.com internal false false \
+        > "$work/out" 2>&1 || fail "no Caddy route was generated: $(cat "$work/out")"
+    route="$work/docker/multi-site/caddy/sites/example.com.caddy"
+    grep -Fq 'reverse_proxy n.example.com:80' "$route" || fail "the Caddy route does not reach the site"
+    for route in "$route" "$ROOT_DIR/docker/multi-site/caddy/sites/example.com.caddy.template"; do
+        if grep -Eiq '^[[:space:]]*[+?>]?X-Frame-Options' "$route"; then
+            fail "Caddy sends X-Frame-Options for the embed player too in ${route##*/}"
+        fi
+    done
+}
+assert_caddy_route_leaves_frame_options_to_nginx
+
 echo "PASS: Nginx embed frame hardening"

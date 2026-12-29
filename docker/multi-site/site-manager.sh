@@ -1074,9 +1074,9 @@ ${tls_directive}
 
     encode gzip zstd
 
+    # Nginx sends X-Frame-Options itself, except for the embed player.
     header {
         X-Content-Type-Options nosniff
-        X-Frame-Options SAMEORIGIN
         -Server
     }
 
