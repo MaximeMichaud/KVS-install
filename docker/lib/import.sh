@@ -3890,7 +3890,7 @@ import_ordered_copy() (
         # of handing a partly filled site to the rsync pass.
         { printf '%s\n' "$point" > "$state.new" && mv -f -- "$state.new" "$state"; } || return 1
         import_ssh "${IMPORT_REMOTE_PREFIX[@]}" perl - chunk "$dir" "$chunk" 1073741824 "$point" "${hex[@]}" < "$walker" 2> "$work/walk.err" |
-            (umask 0; LC_ALL=C tar --no-same-owner -C "$destination" -xvvf -) 2> "$work/tar.err" |
+            (umask 0; LC_ALL=C tar --no-same-owner --numeric-owner -C "$destination" -xvvf -) 2> "$work/tar.err" |
             LC_ALL=C awk -v files="$done_files" -v bytes="$done_bytes" -v shown_files="$shown_files" -v shown_bytes="$shown_bytes" -v out="$work/count" '
                 function show() {
                     if (files > shown_files) shown_files = files
@@ -3899,7 +3899,8 @@ import_ordered_copy() (
                     fflush()
                 }
                 # The verbose listing of tar, a line per member as it
-                # comes: regular files only, their size in the third field.
+                # comes: regular files only, their size in the third field,
+                # after the numbers of the owner (a name can hold a space).
                 /^-/ {
                     files++
                     bytes += $3

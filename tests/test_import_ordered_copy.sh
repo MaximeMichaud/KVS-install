@@ -124,7 +124,8 @@ same_tree() {
 # each command line logged. FAKE_SSH_DROP=<n> cuts the stream of the nth
 # chunk session after FAKE_SSH_DROP_BYTES bytes and ends it as a lost
 # connection does; FAKE_SSH_NO_PERL plays an old server without perl and
-# FAKE_SSH_PRELOAD loads a library into the programs of the old server.
+# FAKE_SSH_PRELOAD loads a library into the programs of the old server, and
+# FAKE_SSH_TAR_OPTIONS gives options to its tar.
 mkdir -p "$TEST_DIR/bin"
 cat > "$TEST_DIR/bin/ssh" <<'SSH'
 #!/bin/bash
@@ -142,6 +143,7 @@ if [ -n "${FAKE_SSH_NO_PERL:-}" ]; then
     perl() { echo 'bash: perl: command not found' >&2; return 127; }
     export -f perl
 fi
+[ -z "${FAKE_SSH_TAR_OPTIONS:-}" ] || export TAR_OPTIONS="$FAKE_SSH_TAR_OPTIONS"
 [ -z "${FAKE_SSH_PRELOAD:-}" ] || export LD_PRELOAD="$FAKE_SSH_PRELOAD"
 case "$*" in
     *'perl - chunk '*)
@@ -268,6 +270,22 @@ test_ordered_copy_then_rsync() {
     [ -d "$destination/contents/store" ] && [ ! -L "$destination/contents/store" ] || fail "a link that leaves the site comes as a directory"
     [ ! -e "$IMPORT_MARKER_DIR/dest.order" ] || fail "a finished copy keeps no resume point"
     pass "the ordered copy and the rsync pass give what rsync -aH gives ($sessions sessions)"
+}
+
+# A server joined to a Windows domain has groups such as "domain users": the
+# size of a file must still be read in the listing of its archive.
+test_progress_with_a_space_in_the_group() {
+    local group destination="$TEST_DIR/dest-group" output
+
+    for group in users 'domain\ users'; do
+        : > "$FAKE_SSH_LOG"
+        rm -rf "$destination"
+        [ "$(run_import "$destination" "$TEST_DIR/group.out" FAKE_SSH_TAR_OPTIONS="--group=$group:100")" -eq 0 ] ||
+            fail "the transfer failed: $(cat "$TEST_DIR/group.out")"
+        output="${output:-}$(grep -m 1 '^  Transferred ' "$TEST_DIR/group.out" | sed 's/ in .*//')|"
+    done
+    [ "${output%%|*}|${output%%|*}|" = "$output" ] || fail "the group changes the bytes counted: $output"
+    pass "a space in the group of a file leaves its size in the progress"
 }
 
 # The rsync pass moves no data for a file a chunk brought: rsync writes
@@ -493,6 +511,7 @@ test_fallbacks() {
 test_walker_chunks
 test_walker_refusals
 test_ordered_copy_then_rsync
+test_progress_with_a_space_in_the_group
 test_rsync_pass_moves_no_data
 test_lost_connection_resumes_after_the_last_chunk
 test_next_run_resumes_and_applies_deletions
