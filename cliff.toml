@@ -45,9 +45,12 @@ filter_commits = false
 topo_order = false
 sort_commits = "oldest"
 
-# The types this repository uses, in the order a reader wants them.
+# The types this repository uses, in the order a reader wants them. A breaking
+# change is announced by a ! before the colon or by a BREAKING CHANGE footer,
+# which git-cliff takes out of the body it matches.
 commit_parsers = [
   { message = "^[a-z]+(\\(.+\\))?!:", group = "<!-- 00 -->Breaking changes" },
+  { footer = "^BREAKING[ -]CHANGE", group = "<!-- 00 -->Breaking changes" },
   { body = ".*BREAKING CHANGE", group = "<!-- 00 -->Breaking changes" },
   { message = "^feat", group = "<!-- 01 -->Features" },
   { message = "^fix", group = "<!-- 02 -->Fixes" },

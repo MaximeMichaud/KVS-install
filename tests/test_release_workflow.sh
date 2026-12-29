@@ -385,6 +385,25 @@ STUB
 )
 echo "PASS: reviewed notes avoid the download and generated notes require the checked archive"
 
+# The generated notes put breaking changes first. The first parser that
+# matches a commit gives its group, and git-cliff takes the footers out of
+# the body, so a BREAKING CHANGE footer needs a parser of its own ahead of
+# the types.
+python3 - "$ROOT_DIR/cliff.toml" <<'PYTHON' || fail "cliff.toml must list a commit with a BREAKING CHANGE footer as a breaking change"
+import re
+import sys
+import tomllib
+
+with open(sys.argv[1], "rb") as config:
+    parsers = tomllib.load(config)["git"]["commit_parsers"]
+types = next(i for i, p in enumerate(parsers) if p.get("message") == "^feat")
+breaking = [p for p in parsers[:types] if p["group"].endswith("Breaking changes")]
+for footer in ("BREAKING CHANGE: the old flag is gone", "BREAKING-CHANGE: the old flag is gone"):
+    if not any("footer" in p and re.search(p["footer"], footer) for p in breaking):
+        sys.exit(f"no breaking change parser reads the footer {footer!r}")
+PYTHON
+echo "PASS: the generated notes list a BREAKING CHANGE footer as a breaking change"
+
 if grep -n -e '--notes-file' -e 'mariadb-from' "$RELEASE"; then
     fail "the publish job still passes a flag kvsctl-release no longer uses this way"
 fi
