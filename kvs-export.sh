@@ -130,6 +130,8 @@ DB_NAME=""
 DB_USER=""
 DB_PASSWORD=""
 DB_PASSWORD_HINT=""
+# Why setup_db.php does not tell the database the site connects to.
+DB_CONFIG_ERROR=""
 DB_CLIENT=""
 DB_DUMP_TOOL=""
 DB_OK="no"
@@ -702,10 +704,16 @@ kvs_php_unescape_double() {
 # and an unterminated one are refused: status 1 with the reason on stderr.
 # The third argument names the variable that gets the value: in a command
 # substitution the reason would never reach the JSON report.
+# A value PHP computes (getenv(), a joined string), takes from another file
+# or picks by a condition cannot be known here. It stays empty and
+# DB_CONFIG_ERROR says so: with a part of it, or the default in its place,
+# the client would answer from another database than the one of the site.
 kvs_define_value() {
     local file="$1"
     local name="$2"
-    local code rest q value c re
+    local code rest q value c re before
+    local computed
+    computed="PHP computes $2 in $(kvs_diagnostic_path "$1") or takes it from another file, so the database of the site is not known; write its value there in one define('$2', '...')"
 
     printf -v "$3" '%s' ""
     [ -f "$file" ] || return 1
@@ -717,16 +725,32 @@ kvs_define_value() {
     # several defines share a line. No grep: this script carries only sed
     # and the shell builtins.
     re="[Dd][Ee][Ff][Ii][Nn][Ee][[:space:]]*\([[:space:]]*['\"]${name}['\"][[:space:]]*,"
-    [[ $code =~ $re ]] || return 0
+    if ! [[ $code =~ $re ]]; then
+        DB_CONFIG_ERROR=$computed
+        return 0
+    fi
 
     # The value argument starts right after the match. Left-trim, then the
     # value opens with its quote.
+    before=${code%%"${BASH_REMATCH[0]}"*}
     rest=${code#*"${BASH_REMATCH[0]}"}
+    # Two definitions behind a condition: one for a test host, say.
+    if [[ $rest =~ $re ]] && [[ $before =~ (^|[^A-Za-z0-9_$])(if|else|elseif|switch)[^A-Za-z0-9_] ]]; then
+        DB_CONFIG_ERROR=$computed
+        return 0
+    fi
     rest=${rest#"${rest%%[^[:space:]]*}"}
     q=${rest:0:1}
     case $q in
         "'" | '"') ;;
-        *) return 0 ;;
+        *)
+            if [[ $rest =~ ^(0|[1-9][0-9]{0,17})[[:space:]]*[,\)] ]]; then
+                printf -v "$3" '%s' "${BASH_REMATCH[1]}"
+            else
+                DB_CONFIG_ERROR=$computed
+            fi
+            return 0
+            ;;
     esac
     rest=${rest:1}
 
@@ -747,6 +771,10 @@ kvs_define_value() {
             rest=${rest:1}
         fi
     done
+    if ! [[ ${rest:1} =~ ^[[:space:]]*[,\)] ]]; then
+        DB_CONFIG_ERROR=$computed
+        return 0
+    fi
 
     if [ "$q" = "'" ]; then
         value=$(kvs_php_unescape "$value")
@@ -1096,6 +1124,10 @@ kvs_probe_database() {
     fi
     if [ -z "$DB_NAME" ]; then
         DB_ERROR="no DB_DEVICE in $(kvs_diagnostic_path "$SITE_DIR")/admin/include/setup_db.php"
+        return 0
+    fi
+    if [ -n "$DB_CONFIG_ERROR" ]; then
+        DB_ERROR=$DB_CONFIG_ERROR
         return 0
     fi
     like=$(kvs_sql_like_escape "$TABLES_PREFIX")

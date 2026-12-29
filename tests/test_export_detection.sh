@@ -133,6 +133,42 @@ test_json_says_why_setup_db_is_refused() {
     pass 'the JSON report says why setup_db.php is refused'
 }
 
+# A DB_HOST the exporter could not read became the local server (or the
+# first part of a joined string), and the export carried whatever database
+# answered there under the same name.
+test_a_computed_database_setting_never_reaches_another_database() {
+    local site="$TEST_DIR/computed" line status
+
+    make_site "$site"
+    for line in "define('DB_HOST', getenv('KVS_DB_HOST') ?: 'db1.example.com');" "define('DB_HOST', 'db1' . '.example.com');" \
+        'define("DB_HOST", $host);' "const DB_HOST = 'db1.example.com';" "require '/etc/kvs-db.php';" \
+        "if (PHP_OS=='x') { define('DB_HOST','localhost'); } else { define('DB_HOST','db1.example.com'); }"; do
+        printf '%s\n' '<?php' "$line" "define('DB_LOGIN','kvs');" "define('DB_PASS','S3cret');" "define('DB_DEVICE','oldsite');" \
+            > "$site/admin/include/setup_db.php"
+        run_export detect --no-size "$site" || fail "detect must still report the files for $line: $(cat "$ERR")"
+        [ ! -s "$CLIENT_LOG" ] || fail "no database may be read for $line: $(cat "$CLIENT_LOG")"
+        is db_ok no "$line"
+        grep -q "^db_error=.*computes DB_HOST in .*setup_db.php" "$OUT" || fail "the reason must name the setting: $(value db_error)"
+        status=0
+        run_export dump "$site" || status=$?
+        [ "$status" -eq 3 ] && [ ! -s "$OUT" ] || fail "no dump may come out for $line, got $status"
+    done
+
+    # Plain values in less usual forms still connect.
+    for line in "'S3cret'|S3cret" '123456|123456' "'S3cret', true|S3cret"; do
+        write_setup_db "$site" "'db1.example.com'" "${line%|*}"
+        run_export detect --no-size "$site" || fail "detect must succeed: $(cat "$ERR")"
+        is db_ok yes "$line"
+        grep -Fq "password=[${line#*|}]" "$CLIENT_LOG" || fail "the password of $line: $(cat "$CLIENT_LOG")"
+    done
+    printf '%s\n' "if (!defined('DB_HOST')) define('DB_HOST','localhost');" >> "$site/admin/include/setup_db.php"
+    run_export detect --no-size "$site" || fail "detect must succeed: $(cat "$ERR")"
+    is db_host db1.example.com 'a default behind the definition'
+    is db_ok yes 'a default behind the definition'
+    pass 'a database setting PHP computes never leads to another database'
+}
+
 test_comments_in_another_encoding_leave_the_values_alone
 test_setup_php_gives_the_values_php_ends_up_with
 test_json_says_why_setup_db_is_refused
+test_a_computed_database_setting_never_reaches_another_database
