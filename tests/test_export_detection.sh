@@ -1,0 +1,85 @@
+#!/bin/bash
+# What kvs-export.sh reads on the old server before it writes anything:
+# configuration files edited by hand, the search for the site, the paths
+# named on the command line, the links and the files it cannot read. The
+# tools are the ones of this machine, the database clients are stubs.
+# shellcheck disable=SC2016  # Fixture content holds literal dollar signs.
+set -uo pipefail
+
+ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+EXPORT_SCRIPT="$ROOT_DIR/kvs-export.sh"
+TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/kvs-export-detection.XXXXXX")
+trap 'rm -rf "$TEST_DIR"' EXIT
+OUT="$TEST_DIR/out" ERR="$TEST_DIR/err"
+export CLIENT_LOG="$TEST_DIR/client.log"
+export TMPDIR="$TEST_DIR" KVS_EXPORT_EXTRA_PATH="" KVS_EXPORT_NGINX_BIN="$TEST_DIR/none" KVS_EXPORT_NGINX_ROOT="$TEST_DIR/none"
+
+fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
+pass() { printf 'ok - %s\n' "$1"; }
+
+mkdir -p "$TEST_DIR/bin"
+cat > "$TEST_DIR/bin/mariadb" <<'SH'
+#!/bin/bash
+printf 'password=[%s]' "${MYSQL_PWD-}" >> "$CLIENT_LOG"
+printf ' [%s]' "$@" >> "$CLIENT_LOG"
+echo >> "$CLIENT_LOG"
+case "$*" in
+    *VERSION\(\)*character_sets*) printf '11.8.2-MariaDB\t180\t12\t0\t1\t0\n' ;;
+    *information_schema.routines*) printf '0\t0\n' ;;
+    *admin_servers*) printf '%b' "${STUB_SERVERS:-}" ;;
+esac
+SH
+cat > "$TEST_DIR/bin/mariadb-dump" <<'SH'
+#!/bin/bash
+case "$*" in *--help*) echo ' --gtid '; exit 0 ;; esac
+printf -- '-- dump\n-- Dump completed\n'
+SH
+chmod +x "$TEST_DIR/bin/mariadb" "$TEST_DIR/bin/mariadb-dump"
+
+# make_site <directory>: a small KVS site.
+make_site() {
+    mkdir -p "$1/admin/include" "$1/contents/videos"
+    printf '%s\n' '<?php' "\$config['project_path']=\"$1\";" '$config['"'project_url'"']="https://www.example.com";' \
+        '$config['"'tables_prefix'"']="ktvs_";' > "$1/admin/include/setup.php"
+    printf '%s\n' '<?php' '$config['"'project_version'"'] = "7.0.2";' > "$1/admin/include/version.php"
+    write_setup_db "$1" "'localhost'" "'S3cret'"
+    echo video > "$1/contents/videos/1.mp4"
+}
+
+# write_setup_db <site> <host as PHP writes it> <password as PHP writes it>
+write_setup_db() {
+    printf '%s\n' '<?php' "define('DB_HOST',$2);" "define('DB_LOGIN','kvs');" "define('DB_PASS',$3);" \
+        "define('DB_DEVICE','oldsite');" > "$1/admin/include/setup_db.php"
+}
+
+# run_export [arguments...]: OUT, ERR and the status of the exporter.
+run_export() {
+    : > "$CLIENT_LOG"
+    PATH="$TEST_DIR/bin:$PATH" "$BASH" "$EXPORT_SCRIPT" "$@" > "$OUT" 2> "$ERR" < /dev/null
+}
+
+# value <key>: the value of a line of the report.
+value() { LC_ALL=C sed -n "s/^$1=//p" "$OUT"; }
+
+# is <key> <expected> <what was read>
+is() { [ "$(value "$1")" = "$2" ] || fail "$3: $1 must be '$2', got '$(value "$1")'"; }
+
+# A comment in the encoding of an old site (Latin-1, Windows-1251) after a
+# value: sed stopped at the first byte that is no UTF-8 and glued the rest
+# of the comment to the value.
+test_comments_in_another_encoding_leave_the_values_alone() {
+    local site="$TEST_DIR/encoding" locale
+
+    locale=$(locale -a 2>/dev/null | sed -n '/^\(C\|en_US\)\.utf-\{0,1\}8$/I{p;q;}')
+    [ -n "$locale" ] || { echo 'SKIP: no UTF-8 locale'; return 0; }
+    make_site "$site"
+    printf '<?php\n$config["project_path"]="/srv/site"; // param\350tre\n$config["project_url"]="https://www.example.com"; // \357\360\356\n$config["tables_prefix"]="ktvs_"; # pr\351fixe\n' \
+        > "$site/admin/include/setup.php"
+    LC_ALL=$locale run_export detect --no-size "$site" || fail "detect must succeed: $(cat "$ERR")"
+    is project_path /srv/site "a comment in Latin-1"
+    is domain example.com "a comment in Windows-1251"
+    is tables_prefix ktvs_ "a comment in Latin-1"
+    pass 'comments in another encoding leave the values of setup.php alone'
+}
+
+test_comments_in_another_encoding_leave_the_values_alone

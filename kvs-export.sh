@@ -513,7 +513,8 @@ kvs_config_value() {
 
     [ -f "$file" ] || return 1
     pattern="s/^[[:space:]]*\\\$config\\[[[:space:]]*['\"]${key}['\"][[:space:]]*\\][[:space:]]*=[[:space:]]*['\"]([^'\"]*)['\"].*/\\1/p"
-    value=$(sed -n -E "$pattern" "$file" 2> /dev/null)
+    # Byte by byte: a comment after the value may be in another encoding.
+    value=$(LC_ALL=C sed -n -E "$pattern" "$file" 2> /dev/null)
     printf '%s' "${value%%$'\n'*}"
 }
 
