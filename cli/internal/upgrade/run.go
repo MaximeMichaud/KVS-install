@@ -1028,8 +1028,9 @@ func (r *Runner) composeView(ctx context.Context) ([]string, map[string]string) 
 // with a container when it began. The container of any other service
 // compose does not run, a profile turned off by hand for instance, is left
 // alone, and so are the one-off containers of compose run, which
-// --remove-orphans would remove with them. It reports whether it removed
-// any.
+// --remove-orphans would remove with them. The engine removes them, not
+// compose, which refuses to name a service its files no longer define. It
+// reports whether it removed any.
 func (r *Runner) removeLeftovers(ctx context.Context, j *instance.Journal, undo bool) (bool, error) {
 	if j.Services == nil {
 		return false, nil
@@ -1038,19 +1039,21 @@ func (r *Runner) removeLeftovers(ctx context.Context, j *instance.Journal, undo 
 	if err != nil {
 		return false, fmt.Errorf("the services of the stack could not be listed: %w", err)
 	}
-	containers, err := r.serviceContainers(ctx)
+	containers, err := r.Docker.Containers(ctx, r.Inst.ProjectName())
 	if err != nil {
 		return false, fmt.Errorf("the containers of the stack could not be read: %w", err)
 	}
 	var gone []string
-	for service := range containers {
-		if slices.Contains(active, service) {
+	var leftovers []dockerx.ContainerState
+	for _, c := range containers {
+		if c.OneShot || c.Service == "" || slices.Contains(active, c.Service) {
 			continue
 		}
-		began := slices.Contains(j.Services, service)
-		_, had := j.Containers[service]
+		began := slices.Contains(j.Services, c.Service)
+		_, had := j.Containers[c.Service]
 		if (undo && !began && !had) || (!undo && began) {
-			gone = append(gone, service)
+			gone = append(gone, c.Service)
+			leftovers = append(leftovers, c)
 		}
 	}
 	if len(gone) == 0 {
@@ -1061,9 +1064,11 @@ func (r *Runner) removeLeftovers(ctx context.Context, j *instance.Journal, undo 
 	if undo {
 		why = "the run undone added them"
 	}
-	r.log(fmt.Sprintf("removing the containers of %s: %s", strings.Join(gone, ", "), why))
-	if err := dockerx.Compose(ctx, r.Inst.DockerDir, r.log, append([]string{"rm", "--stop", "--force"}, gone...)...); err != nil {
-		return true, err
+	r.log(fmt.Sprintf("removing the containers of %s: %s", strings.Join(slices.Compact(gone), ", "), why))
+	for _, c := range leftovers {
+		if err := r.Docker.RemoveContainer(ctx, c.ID); err != nil {
+			return true, fmt.Errorf("the container %s could not be removed: %w", c.Name, err)
+		}
 	}
 	return true, nil
 }

@@ -187,7 +187,7 @@ type fakeDocker struct {
 	// requested are the services whose data volume holds the request to
 	// rebuild their indexes, which their entrypoint reads at the next start
 	// of a container; rebuilds are the services that started on one, and
-	// removed the services whose containers compose rm removed.
+	// removed the services whose containers compose rm or kvsctl removed.
 	requested map[string]bool
 	rebuilds  []string
 	removed   []string
@@ -457,13 +457,12 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.listContainers(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
 		name := strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json")
-		for _, c := range f.containers {
-			if c.id == name || c.name == name {
-				writeJSON(w, f.inspect(c, time.Now()))
-				return
-			}
+		c := f.container(name)
+		if c == nil {
+			notFound(w, "No such container: "+name)
+			return
 		}
-		notFound(w, "No such container: "+name)
+		writeJSON(w, f.inspect(c, time.Now()))
 	case r.Method == http.MethodGet && path == "/images/json":
 		list := []map[string]any{}
 		for _, img := range f.held {
@@ -478,6 +477,23 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, img.inspect())
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/stop"):
+		c := f.container(strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/stop"))
+		if c == nil {
+			notFound(w, "No such container")
+			return
+		}
+		c.stopped = true
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/containers/"):
+		c := f.container(strings.TrimPrefix(path, "/containers/"))
+		if c == nil {
+			notFound(w, "No such container")
+			return
+		}
+		delete(f.containers, c.name)
+		f.removed = append(f.removed, c.service)
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPost && path == "/images/create":
 		f.pull(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/tag"):
@@ -496,6 +512,16 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, `{"message":"the fake engine does not know `+r.Method+" "+path+`"}`, http.StatusNotImplemented)
 	}
+}
+
+// container finds a container by its ID or its name, nil when there is none.
+func (f *fakeDocker) container(name string) *fakeContainer {
+	for _, c := range f.containers {
+		if c.id == name || c.name == name {
+			return c
+		}
+	}
+	return nil
 }
 
 func (img *fakeImage) inspect() map[string]any {
@@ -689,6 +715,9 @@ func (f *fakeDocker) compose(req cliRequest, args []string) cliResponse {
 		}
 		return f.up(dir, only, timeout)
 	case "stop":
+		if resp := f.unknownService(dir, args[1:]); resp.Code != 0 {
+			return resp
+		}
 		for _, name := range args[1:] {
 			if c := f.containers[f.prefix+"-"+name]; c != nil {
 				c.stopped = true
@@ -696,6 +725,9 @@ func (f *fakeDocker) compose(req cliRequest, args []string) cliResponse {
 		}
 		return cliResponse{}
 	case "start", "restart":
+		if resp := f.unknownService(dir, args[1:]); resp.Code != 0 {
+			return resp
+		}
 		for _, name := range args[1:] {
 			c := f.containers[f.prefix+"-"+name]
 			if c == nil {
@@ -707,6 +739,9 @@ func (f *fakeDocker) compose(req cliRequest, args []string) cliResponse {
 		}
 		return cliResponse{}
 	case "rm":
+		if resp := f.unknownService(dir, args[1:]); resp.Code != 0 {
+			return resp
+		}
 		for _, name := range args[1:] {
 			if strings.HasPrefix(name, "-") {
 				continue
@@ -721,6 +756,22 @@ func (f *fakeDocker) compose(req cliRequest, args []string) cliResponse {
 		return f.run(args[1:])
 	}
 	return cliResponse{Stderr: "fake compose: unknown command " + args[0] + "\n", Code: 1}
+}
+
+// unknownService is the refusal of a compose command that names a service
+// the files of the project do not define, whether or not a container of it
+// exists; a service whose profile is off is known.
+func (f *fakeDocker) unknownService(dir string, args []string) cliResponse {
+	services, _, err := f.loadProject(dir)
+	if err != nil {
+		return cliResponse{Stderr: err.Error() + "\n", Code: 15}
+	}
+	for _, name := range args {
+		if _, ok := services[name]; !ok && !strings.HasPrefix(name, "-") {
+			return cliResponse{Stderr: "no such service: " + name + "\n", Code: 1}
+		}
+	}
+	return cliResponse{}
 }
 
 // manticoreRequest is the file of the Manticore data volume whose presence

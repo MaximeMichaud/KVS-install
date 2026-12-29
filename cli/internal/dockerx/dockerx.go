@@ -441,6 +441,19 @@ func (c *Client) Container(ctx context.Context, name string) (ContainerState, er
 	return projectContainer{labels: labels, details: details}.state(), nil
 }
 
+// RemoveContainer stops a container, within the time it was created with to
+// do so, and removes it; its anonymous volumes stay. A container that is
+// gone already is no error.
+func (c *Client) RemoveContainer(ctx context.Context, id string) error {
+	if _, err := c.api.ContainerStop(ctx, id, client.ContainerStopOptions{}); err != nil && !cerrdefs.IsNotFound(err) {
+		return err
+	}
+	if _, err := c.api.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
 // ServiceImages reports the image every service of the project runs, one
 // entry per service, which is what the per-service table of check and
 // status compares with the images of a release. Containers of a one-off
