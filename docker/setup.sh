@@ -5241,6 +5241,14 @@ fi
 
 # Ensure COMPOSE_PROJECT_NAME matches SITE_PREFIX (for existing .env files)
 if [ "$COMPOSE_PROJECT_NAME" != "$SITE_PREFIX" ] 2>/dev/null; then
+    # The database volume is named after the project: a prefix edited by hand
+    # on an installed site would start it on a new, empty one.
+    if [ -n "${COMPOSE_PROJECT_NAME:-}" ] && site_prefix_is_saved &&
+        docker volume inspect "${COMPOSE_PROJECT_NAME}_mariadb-data" >/dev/null 2>&1; then
+        echo -e "${RED}ERROR: SITE_PREFIX=${SITE_PREFIX} does not match COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME} in .env, and the database of the site is in the volume ${COMPOSE_PROJECT_NAME}_mariadb-data.${NC}" >&2
+        echo "Set SITE_PREFIX=${COMPOSE_PROJECT_NAME} to keep the site, or COMPOSE_PROJECT_NAME=${SITE_PREFIX} to start a new stack with an empty database." >&2
+        exit 1
+    fi
     set_env_value COMPOSE_PROJECT_NAME "$SITE_PREFIX" || exit 1
 fi
 COMPOSE_PROJECT_NAME="$SITE_PREFIX"

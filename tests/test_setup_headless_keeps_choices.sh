@@ -252,4 +252,24 @@ done
 RUN_ENV=() REFUSED=''
 echo "ok 8 - a choice the menus do not offer is refused before .env changes"
 
+# 9. SITE_PREFIX edited by hand on an installed site: COMPOSE_PROJECT_NAME
+# followed it without a word, and the site started on a new, empty database
+# volume. The docker stub says that every volume exists.
+make_renamed_env() {
+    make_installed_env "$1"
+    sed -i 's/^SITE_PREFIX=.*/SITE_PREFIX=kvs-renamed/' "$1"
+}
+REFUSED='SITE_PREFIX=kvs-renamed does not match COMPOSE_PROJECT_NAME=kvs'
+run_case renamed-prefix headless '' make_renamed_env
+assert_env "$ENV_FILE" COMPOSE_PROJECT_NAME kvs
+REFUSED=''
+# Both names changed: a new stack was asked for.
+make_new_stack_env() {
+    make_renamed_env "$1"
+    sed -i 's/^COMPOSE_PROJECT_NAME=.*/COMPOSE_PROJECT_NAME=kvs-renamed/' "$1"
+}
+run_case new-stack headless '' make_new_stack_env
+assert_env "$ENV_FILE" COMPOSE_PROJECT_NAME kvs-renamed
+echo "ok 9 - a prefix edited by hand does not move the site to an empty database"
+
 echo "PASS: setup keeps saved prefix, SSL and cache choices and still names a fresh install"
