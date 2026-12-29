@@ -292,6 +292,38 @@ test_successful_reclone_replaces_the_copy_and_restores_user_data() {
   [[ ! -e "$KVS_BACKUP_DIR" ]] || fail "the temporary backup was not removed after the restore" || return 1
 }
 
+# KVS_BACKUP_DIR may name a directory of the operator: its other files and its
+# mode stay. A relative one is taken from where the installer was started,
+# not from the copy the new clone replaces. An archive saved there by a run
+# that failed does not come back beside the one that replaced it since.
+test_backup_directory_of_the_operator() {
+  local temp_dir archive
+  temp_dir=$(mktemp -d)
+  trap 'rm -rf "$temp_dir"' RETURN
+  export KVS_INSTALL_DIR="$temp_dir/install"
+  archive="$KVS_INSTALL_DIR/docker/kvs-archive/KVS_7.0.2_[example.com].zip"
+  seed_installation "$KVS_INSTALL_DIR"
+  mkdir "$temp_dir/saves"
+  chmod 755 "$temp_dir/saves"
+  printf 'mine\n' >"$temp_dir/saves/other.tar"
+
+  git() { return 1; }
+  (cd "$temp_dir" && KVS_BACKUP_DIR=saves dockerInstall) >"$temp_dir/out" 2>&1 &&
+    fail "dockerInstall reported success without a repository" && return 1
+  grep -qx 'MARIADB_PASSWORD=secret' "$temp_dir/saves/.env" ||
+    fail "the backup is not where the installer was started: $(find "$temp_dir" -name .env)" || return 1
+  mv "$archive" "${archive/7.0.2/7.0.3}"
+
+  git() { git_that_clones_only "$@"; }
+  (cd "$temp_dir" && KVS_BACKUP_DIR=saves dockerInstall) >"$temp_dir/out" 2>&1 ||
+    fail "the re-clone failed: $(cat "$temp_dir/out")" || return 1
+  grep -qx 'MARIADB_PASSWORD=secret' "$KVS_INSTALL_DIR/docker/.env" || fail "the re-clone lost the .env" || return 1
+  [[ "$(ls "$KVS_INSTALL_DIR/docker/kvs-archive")" == "KVS_7.0.3_[example.com].zip" ]] ||
+    fail "the archive is not the installed one: $(ls "$KVS_INSTALL_DIR/docker/kvs-archive")" || return 1
+  [[ "$(ls -A "$temp_dir/saves")" == other.tar && "$(stat -c %a "$temp_dir/saves")" == 755 ]] ||
+    fail "the directory of the operator changed: $(ls -lA "$temp_dir/saves")" || return 1
+}
+
 # The staged archive is preferred over /root, so a broken one (cut short by an
 # older installer) failed every run in the init container until it was found
 # and deleted by hand. It is checked and named before the setup runs.
@@ -1593,6 +1625,7 @@ run_test "unreachable remote keeps the installed copy" test_unreachable_remote_k
 run_test "successful re-clone replaces the copy and restores user data" test_successful_reclone_replaces_the_copy_and_restores_user_data || failures=$((failures + 1))
 run_test "rewritten branch keeps the files the setup wrote" test_rewritten_branch_keeps_the_files_the_setup_wrote || failures=$((failures + 1))
 run_test "a new clone keeps the files added to the copy" test_reclone_keeps_the_files_added_to_the_copy || failures=$((failures + 1))
+run_test "the backup directory of the operator is left as it was" test_backup_directory_of_the_operator || failures=$((failures + 1))
 run_test "a broken staged archive is refused" test_a_broken_staged_archive_is_refused || failures=$((failures + 1))
 run_test "an installation kvsctl manages is refused" test_kvsctl_managed_install_is_refused || failures=$((failures + 1))
 run_test "a kvsctl run in progress or cut short is refused" test_a_kvsctl_run_is_refused || failures=$((failures + 1))

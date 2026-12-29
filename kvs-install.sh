@@ -3838,6 +3838,20 @@ refuse_during_kvsctl_run() {
   return 0
 }
 
+# user_data_backup_dir: prints where the .env and the archive are saved while
+# the copy is cloned again: KVS_BACKUP_DIR when it is set, taken from the
+# directory the installer was started in, or a new directory under /tmp.
+user_data_backup_dir() {
+  if [[ -n "${KVS_BACKUP_DIR:-}" ]]; then
+    (cd "$STARTED_IN" 2>/dev/null; realpath -m -- "$KVS_BACKUP_DIR")
+  else
+    mktemp -d /tmp/kvs-backup.XXXXXX
+  fi
+}
+
+# A directory KVS_BACKUP_DIR names may exist and hold other files: its mode
+# stays, and only what is saved here is ever replaced or removed in it. An
+# archive a run that failed had saved there gives way to the installed one.
 backup_user_data() {
   local install_dir="$1"
   local backup_dir="$2"
@@ -3846,13 +3860,18 @@ backup_user_data() {
     return 0
   fi
 
-  mkdir -p "$backup_dir" || return $?
-  chmod 700 "$backup_dir" || return $?
+  if [[ ! -d "$backup_dir" ]]; then
+    mkdir -p "$backup_dir" || return $?
+    chmod 700 "$backup_dir" || return $?
+  fi
   if [[ -f "$install_dir/docker/.env" ]]; then
     cp "$install_dir/docker/.env" "$backup_dir/" || return $?
     chmod 600 "$backup_dir/.env" || return $?
   fi
   if [[ -d "$install_dir/docker/kvs-archive" ]]; then
+    if [[ -n "$(ls -A "$install_dir/docker/kvs-archive")" ]]; then
+      rm -rf "$backup_dir/kvs-archive" || return $?
+    fi
     cp -R "$install_dir/docker/kvs-archive" "$backup_dir/" || return $?
   fi
   echo "${cyan}Backed up .env and kvs-archive${normal}"
@@ -3888,7 +3907,8 @@ drop_user_data_backup() {
   if [[ -e "$backup_dir/.env" || -e "$backup_dir/kvs-archive" ]]; then
     echo "${green}Restored .env and kvs-archive${normal}"
   fi
-  rm -rf "$backup_dir"
+  rm -rf "$backup_dir/.env" "$backup_dir/kvs-archive" || return $?
+  rmdir "$backup_dir" 2>/dev/null || true
 }
 
 # A minimal Debian or Ubuntu ships neither git, which the clone below needs,
@@ -4017,7 +4037,7 @@ function dockerInstall() {
 
 docker_install_locked() {
   local INSTALL_DIR="$1" install_on_mount="$2"
-  local BACKUP_DIR
+  local BACKUP_DIR STARTED_IN=$PWD
   local clone_status
   local staged_archive="" archive_domain saved_domain
   local kvsctl_aside
@@ -4077,7 +4097,7 @@ docker_install_locked() {
       return 1
     else
       echo "${red}Git pull failed, re-cloning...${normal}"
-      BACKUP_DIR=${KVS_BACKUP_DIR:-$(mktemp -d /tmp/kvs-backup.XXXXXX)} || return $?
+      BACKUP_DIR=$(user_data_backup_dir) || return $?
       backup_user_data "$INSTALL_DIR" "$BACKUP_DIR" || return $?
       cd "${INSTALL_DIR%/*}" || return $?
       clone_kvs_install "$INSTALL_DIR" "$BACKUP_DIR"
@@ -4091,7 +4111,7 @@ docker_install_locked() {
     fi
   else
     # Directory doesn't exist or is not a git repo
-    BACKUP_DIR=${KVS_BACKUP_DIR:-$(mktemp -d /tmp/kvs-backup.XXXXXX)} || return $?
+    BACKUP_DIR=$(user_data_backup_dir) || return $?
     backup_user_data "$INSTALL_DIR" "$BACKUP_DIR" || return $?
     echo "Cloning KVS-install${KVS_INSTALL_BRANCH:+ (branch $KVS_INSTALL_BRANCH)}..."
     clone_kvs_install "$INSTALL_DIR" "$BACKUP_DIR"
