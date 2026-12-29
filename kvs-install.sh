@@ -4360,7 +4360,9 @@ function manageMenu() {
 # it is. It used to download into the current directory, whatever copy was
 # running, and run what was there even when curl brought nothing. A run
 # through a pipe has no file to replace: the download then lands in the
-# current directory. KVS_INSTALL_SELF names the copy for the tests.
+# current directory. The script comes from the branch KVS_INSTALL_BRANCH
+# names, like the files it installs. KVS_INSTALL_SELF names the copy for the
+# tests.
 function update() {
   local script temp
 
@@ -4370,7 +4372,7 @@ function update() {
     echo "${red}Cannot write next to $script; the copy is unchanged.${normal}" >&2
     return 1
   fi
-  if ! curl -fsSL https://raw.githubusercontent.com/MaximeMichaud/KVS-install/main/kvs-install.sh -o "$temp"; then
+  if ! curl -fsSL "https://raw.githubusercontent.com/MaximeMichaud/KVS-install/${KVS_INSTALL_BRANCH:-main}/kvs-install.sh" -o "$temp"; then
     rm -f "$temp"
     echo "${red}The update could not be downloaded; the copy at $script is unchanged.${normal}" >&2
     return 1

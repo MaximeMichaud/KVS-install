@@ -605,6 +605,7 @@ test_the_self_update_replaces_the_running_copy_or_nothing() {
   curl() {
     local output=""
     while [[ $# -gt 0 ]]; do
+      [[ "$1" != https:* ]] || printf '%s\n' "$1" >"$temp_dir/url"
       [[ "$1" == -o ]] && output="$2"
       shift
     done
@@ -637,6 +638,12 @@ test_the_self_update_replaces_the_running_copy_or_nothing() {
   [[ $status -eq 0 ]] || fail "the update must run the new copy, got $status: $output" || return 1
   [[ "$output" == *"Update Done."*new* ]] || fail "the new copy must run after the replacement: $output" || return 1
   assert_equal new "$(bash "$script")" "the running copy must be the new script" || return 1
+  assert_equal https://raw.githubusercontent.com/MaximeMichaud/KVS-install/main/kvs-install.sh "$(<"$temp_dir/url")" \
+    "the script comes from main" || return 1
+  # The installer of a branch under trial stays the one of that branch.
+  (cd "$temp_dir/home" && HEADLESS=y KVS_INSTALL_BRANCH=fix/example KVS_INSTALL_SELF="$script" update) >/dev/null 2>&1 || return 1
+  assert_equal https://raw.githubusercontent.com/MaximeMichaud/KVS-install/fix/example/kvs-install.sh "$(<"$temp_dir/url")" \
+    "the script comes from the branch KVS_INSTALL_BRANCH names" || return 1
   [[ -z "$(ls -A "$temp_dir/home")" ]] || fail "the download must land next to the copy, not in the current directory" || return 1
   unset -f curl
 }
